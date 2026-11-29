@@ -50,22 +50,17 @@ class CacheCleaner:
         self.render_resources_dir.mkdir(parents=True, exist_ok=True)
 
     def cleanup(self, retain_days: int | None = None) -> dict[str, int | str]:
-        """清理过期文件和同日被更新版本替代的图片。
+        """清理过期数据、图片（含配套变体）与渲染资源缓存，并按单日配额裁剪旧图。
 
-        扫描 cache/data/、cache/images/ 和 cache/render_resources/ 目录，删除
-        超过 retain_days 的文件。每个模板每天按配置上限保留图片；
-        数据文件引用的图片始终保留，即使因此超出上限。
-
-        数据文件格式：YYYY-MM-DD.json
-        图片文件格式：{template}_{YYYYMMDD}_{HHMMSS}.jpg
-        渲染资源：以 sha256 为键的 .body/.meta 文件对，元数据为 JSON
+        Args:
+            retain_days: 可选保留天数覆盖值；未传时使用实例默认配置。
 
         Returns:
-            包含清理统计的字典：
-            - deleted_files: 已删除文件数
+            清理统计字典：
+            - deleted_files: 删除计数（数据文件、物理图片/变体文件数及渲染资源缓存条目数）
             - freed_bytes: 释放的总字节数
-            - oldest_kept: 保留文件中最早的日期字符串（YYYY-MM-DD）
-            - pruned_images: 保留期内被更新版本替代而删除的图片数
+            - oldest_kept: 保留的数据/原图中最早业务日期（YYYY-MM-DD，无保留文件时为今日）
+            - pruned_images: 保留期内因超出单日上限被淘汰的原图组数
         """
         effective_retain = retain_days if retain_days is not None else self.retain_days
         today = today_business()
@@ -78,6 +73,7 @@ class CacheCleaner:
 
         # 删除过期文件前先读取所有数据文件，保护全部图片引用
         referenced_images: set[str] = set()
+        # 若某日 JSON 损坏无法解析出图片引用，跳过该日（文件名非法则跳过全部日期）的配额裁剪，防止误删线上仍在引用的图片
         unsafe_dates: set[date] = set()
         skip_pruning = False
         for data_path in self.data_dir.glob("*.json"):
@@ -150,7 +146,7 @@ class CacheCleaner:
             except Exception as e:
                 self.logger.warning("Failed to process image file %s: %s", file_path.name, e)
 
-        # 被引用的图片即使较旧，也计入保留上限
+        # 先无条件保留每日 JSON 正在引用的原图（即使超配额），剩余名额按时间戳倒序留最新图片
         for (_, file_date), images_in_group in image_groups.items():
             if skip_pruning or file_date in unsafe_dates:
                 continue
@@ -173,7 +169,7 @@ class CacheCleaner:
                 except OSError as e:
                     self.logger.warning("Failed to prune image file %s: %s", image_path.name, e)
 
-        # 删除原始 JPEG 被删除或丢失后遗留的变体
+        # 前一轮仅扫描基础 *.jpg；若基础原图早已丢失、仅残留 .webp 或缩略变体，在此兜底清理
         for file_path in self.images_dir.iterdir():
             if not file_path.is_file():
                 continue

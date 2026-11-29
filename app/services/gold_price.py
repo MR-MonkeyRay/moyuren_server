@@ -176,7 +176,7 @@ class GoldPriceService:
         主源不可用时按健康度切换到 60s 公共实例。
 
         Returns:
-            成功返回含 today_price、sell_price、unit 的字典，否则 None。
+            成功返回含 today_price、sell_price、unit（及可选 change_pct、yesterday_price）的字典，否则返回 None。
         """
         try:
             async with self._get_client() as client:

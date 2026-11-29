@@ -90,14 +90,7 @@ class KfcService:
         return result[1]
 
     def _parse_kfc_response(self, data: Any) -> str | None:
-        """从 60s KFC 接口响应中提取文案.
-
-        Args:
-            data: 接口返回的 JSON 数据, 期望格式 ``{"code": 200, "data": {"kfc": "..."}}``.
-
-        Returns:
-            去空白并还原换行后的文案; 缺失或为空时返回 None.
-        """
+        """兼容多种 60s KFC 响应结构（data.data.kfc / data.data / data.text / 纯字符串）提取文案并还原转义换行。"""
         content = None
         if isinstance(data, dict):
             data_field = data.get("data")
@@ -117,11 +110,7 @@ class KfcService:
 
 
 class CachedKfcService(DailyCache[str]):
-    """带日级缓存的 KFC 服务。
-
-    继承 DailyCache，为 KfcService 提供日级缓存能力。
-    仅在周四获取 KFC 文案，缓存在每日零点自动过期。
-    """
+    """按业务日期缓存的疯狂星期四文案服务（非周四直接短路返回 None，不读取旧周四缓存）。"""
 
     def __init__(
         self,

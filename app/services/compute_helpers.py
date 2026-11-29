@@ -36,7 +36,7 @@ def _extract_news_date(raw_data: dict[str, Any]) -> date | None:
 def _compute_data_freshness(
     raw_data: dict[str, Any], business_date: date
 ) -> dict[str, bool | str | None | list[str]]:
-    """计算模板数据的新鲜度标记。"""
+    """汇总数据新鲜度：任一数据源走旧缓存或新闻日期异于业务日均标为 is_stale；source_date 仅记录新闻源日期。"""
     news_date = _extract_news_date(raw_data)
     raw_stale_sources = raw_data.get("stale_sources")
     stale_sources = (
@@ -54,7 +54,7 @@ def _compute_data_freshness(
 
 
 def truncate_text(value: str, limit: int) -> str:
-    """截断文本，省略号计入配置的长度限制。"""
+    """按最大字符数截断文本（要求 limit >= 1，省略号计入总长度）。"""
     if len(value) <= limit:
         return value
     if limit == 1:
@@ -150,6 +150,7 @@ def compute_gold_price_payload(
     if sell_price is None or sell_price < 0:
         return None
 
+    # 允许 sell_price == 0 兼容无回收价场景（此时 recycle_price 为 None）；spread_pct 为买卖折溢价率，不混同于日涨跌幅 change_pct
     spread = today_price - sell_price
     spread_pct = (spread / sell_price) * 100 if sell_price > 0 else 0.0
     recycle_price = f"{sell_price:.2f}" if sell_price > 0 else None
@@ -214,6 +215,7 @@ def compute_payday_payload(payday: PaydayConfig, today: date) -> dict[str, Any] 
     """计算下一个发薪日倒计时；未启用时返回 None。"""
     if not payday.enabled:
         return None
+    # 枚举 (-1, 0, 1, 2) 四个月：纳入上月（-1）以覆盖“上月末发薪遇周末顺延跨入本月初”的边界
     candidates = [
         resolve_payday_for_month(payday, *_shift_month(today.year, today.month, offset))
         for offset in (-1, 0, 1, 2)
@@ -310,6 +312,7 @@ def merge_upcoming_holidays(
     preserved_names = {"春节", "元旦", "清明", "端午", "中秋", "国庆", "劳动"}
 
     def normalize_name(name: str) -> str:
+        """剥离“节假期/假期/节日/节”后缀提取词干，用于跨源同义节日去重。"""
         if name in preserved_names:
             return name
         for suffix in ("节假期", "假期", "节日", "节"):
@@ -327,6 +330,7 @@ def merge_upcoming_holidays(
         return any(normalize_name(existing_name) == core_name for existing_name in name_map)
 
     def merge_contained_festival(name: str, solar_date: Any) -> bool:
+        """若公历/农历节日落在法定休假区间内，合并为“假期名 · 节日名”，避免同一长假拆成两条倒计时。"""
         try:
             festival_date = date.fromisoformat(solar_date)
         except (TypeError, ValueError):
@@ -378,6 +382,7 @@ def merge_upcoming_holidays(
                     "is_off_day": False,
                 }
 
+    # 先基于完整原名完成去重、合并与排序，最后统一截断名称，防止提前截断破坏词干匹配
     result = sorted(name_map.values(), key=lambda x: x["days_left"])
     for holiday in result:
         holiday["name"] = truncate_text(str(holiday["name"]), holiday_name_limit)

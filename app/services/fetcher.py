@@ -203,10 +203,10 @@ class DataFetcher:
 
 
 class CachedDataFetcher(DailyCache[dict[str, Any]]):
-    """带日级缓存的数据获取器。
+    """新闻日期感知的日级缓存获取器。
 
-    继承 DailyCache，为 DataFetcher 提供日级缓存能力。
-    缓存在每日零点自动过期，网络获取失败时返回过期缓存。
+    以新闻内容自身的日期（而非文件写入日期）判定是否已更新到今日；
+    当上游尚未发布今日新闻时，自动比对日期保留较新的一份数据。
     """
 
     def __init__(
@@ -331,10 +331,11 @@ class CachedDataFetcher(DailyCache[dict[str, Any]]):
            d. API 调用失败时，返回本地缓存（降级策略）
 
         Args:
-            force_refresh: 是否强制刷新缓存
+            force_refresh: 是否强制联网刷新。
+            target_date: 可选业务日期快照；未传时取当前业务日期。
 
         Returns:
-            数据，如果获取失败返回 None
+            新闻信封字典；拉取失败且无可用缓存时返回 None。
         """
         from app.services.calendar import today_business
 

@@ -84,16 +84,15 @@ def _read_latest_filename(data_file: Path, template_name: str | None = None) -> 
 async def _fetch_all_data_parallel(
     app: FastAPI, logger: logging.Logger, now: datetime | None = None
 ) -> dict[str, Any]:
-    """并行获取所有数据源。
-
-    使用 asyncio.gather 并发获取多个来源的数据，显著缩短串行获取所需的总时间。
+    """并发拉取全部数据源并汇总降级来源列表。
 
     Args:
-        app: FastAPI 应用实例，服务位于 app.state 中。
-        logger: 用于记录日志的 logger 实例。
+        app: FastAPI 应用实例。
+        logger: 日志记录器。
+        now: 可选业务时间快照；用于将各日级缓存与股票行情对齐到同一时间基准。
 
     Returns:
-        包含所有获取结果的字典，失败项使用适当的默认值。
+        合并后的原始数据字典（含 stale_sources），单项失败时回退对应空值。
     """
     services: AppServices = app.state.services
     data_fetcher = services.data_fetcher
@@ -113,20 +112,14 @@ async def _fetch_all_data_parallel(
             data = await service.get(target_date=target_date)
         else:
             data = await service.get()
+        # last_outcome 为服务实例共享属性，须在 await get() 返回后立即读取，避免被后续并发请求覆盖
         if data is not None and getattr(service, "last_outcome", None) == "stale":
             stale_sources.append(service.namespace)
         return data
 
     # 定义获取任务
     async def fetch_api_data() -> dict[str, Any]:
-        """获取基础 API 数据。
-
-        Returns:
-            API 原始数据字典；服务不存在、返回空值或请求失败时返回空字典。
-
-        Side Effects:
-            捕获异常并写入警告日志。
-        """
+        """拉取新闻源数据，未启用或失败时返回空字典。"""
         if not data_fetcher:
             return {}
         try:
@@ -137,14 +130,7 @@ async def _fetch_all_data_parallel(
             return {}
 
     async def fetch_holidays() -> tuple[list[Any], list[str]]:
-        """获取节假日数据。
-
-        Returns:
-            节假日列表和补班日期列表；服务不存在、获取失败或返回空值时返回空列表。
-
-        Side Effects:
-            捕获异常并写入警告日志。
-        """
+        """拉取节假日与补班日期列表，未启用或失败时返回两个空列表。"""
         if not holiday_service:
             return [], []
         try:
@@ -162,14 +148,7 @@ async def _fetch_all_data_parallel(
             return [], []
 
     async def fetch_fun_content() -> dict[str, Any] | None:
-        """获取趣味内容。
-
-        Returns:
-            趣味内容数据；服务不存在或获取失败时返回 None。
-
-        Side Effects:
-            捕获异常并写入警告日志。
-        """
+        """拉取趣味内容，未启用或失败时返回 None。"""
         if not fun_content_service:
             return None
         try:
@@ -179,14 +158,7 @@ async def _fetch_all_data_parallel(
             return None
 
     async def fetch_kfc() -> str | None:
-        """获取疯狂星期四文案。
-
-        Returns:
-            KFC 文案数据；服务不存在或获取失败时返回 None。
-
-        Side Effects:
-            捕获异常并写入警告日志。
-        """
+        """拉取疯狂星期四文案，未启用或失败时返回 None。"""
         if not kfc_service:
             return None
         try:
@@ -196,14 +168,7 @@ async def _fetch_all_data_parallel(
             return None
 
     async def fetch_stock_indices() -> dict[str, Any] | None:
-        """获取股票指数数据。
-
-        Returns:
-            股票指数数据；服务不存在或获取失败时返回 None。
-
-        Side Effects:
-            捕获异常并写入警告日志。
-        """
+        """拉取股票指数并识别旧缓存降级，未启用或失败时返回 None。"""
         if not stock_index_service:
             return None
         try:
@@ -221,14 +186,7 @@ async def _fetch_all_data_parallel(
             return None
 
     async def fetch_gold_price() -> dict[str, Any] | None:
-        """获取金价数据。
-
-        Returns:
-            金价数据；服务不存在或获取失败时返回 None。
-
-        Side Effects:
-            捕获异常并写入警告日志。
-        """
+        """拉取金价数据，未启用或失败时返回 None。"""
         if not gold_price_service:
             return None
         try:
@@ -238,14 +196,7 @@ async def _fetch_all_data_parallel(
             return None
 
     async def fetch_daily_english() -> dict[str, Any] | None:
-        """获取每日英语内容。
-
-        Returns:
-            每日英语数据；服务不存在或获取失败时返回 None。
-
-        Side Effects:
-            捕获异常并写入警告日志。
-        """
+        """拉取每日英语数据，未启用或失败时返回 None。"""
         if not daily_english_service:
             return None
         try:
@@ -314,21 +265,10 @@ async def _fetch_all_data_parallel(
 
 
 def _schedule_cache_cleanup(cache_cleaner: CacheCleaner, logger: logging.Logger) -> None:
-    """调度无需等待的后台缓存清理任务。
-
-    创建后台任务清理缓存，不阻塞主生成流程；错误仅记录日志，不影响调用方。
-
-    Args:
-        cache_cleaner: CacheCleaner 实例。
-        logger: 用于记录日志的 logger 实例。
-    """
+    """创建不阻塞主流程的后台缓存清理任务，异常仅记日志。"""
 
     async def _cleanup_task() -> None:
-        """在线程中执行缓存清理并记录结果。
-
-        Side Effects:
-            删除过期缓存文件，并在删除成功或失败时写入日志。
-        """
+        """在工作线程中执行过期缓存清理。"""
         try:
             result: dict[str, Any] = await asyncio.to_thread(cache_cleaner.cleanup)
             if result.get("deleted_files", 0) > 0:
@@ -362,13 +302,14 @@ class ImageGenerator:
         template_name: str | None = None,
         trigger: NotifyTrigger = "manual",
     ) -> dict[str, str]:
-        """共享覆盖所需模板的任务，或等待后生成尚未覆盖的模板。"""
+        """复用已覆盖目标模板的在途生成任务；若未覆盖则等在途任务结束后补渲缺失模板。"""
         deadline = asyncio.get_running_loop().time() + INFLIGHT_WAIT_TIMEOUT_SEC
         while self._task is not None and not self._task.done():
             task = self._task
             covered = template_name is None or template_name in self._templates
             wait_timeout = asyncio.timeout_at(deadline)
             try:
+                # shield 保证单个等待方断连或超时退出时，不取消其他请求正在共享的底层生成任务
                 async with wait_timeout:
                     result = await asyncio.shield(task)
             except TimeoutError as exc:
@@ -379,7 +320,7 @@ class ImageGenerator:
             if covered:
                 return result
 
-        # 保持任务发布的原子性；目录检查已节流为一次 glob/stat 扫描。
+        # 此处同步读取模板配置，确保从退出上方 while 检查到挂载 self._task 之间无 await 挂起点，防止并发协程重复建任务
         templates_config = app.state.config.get_templates_config()
         self._templates = frozenset(
             [template_name] if template_name else (item.name for item in templates_config.items)
@@ -392,7 +333,7 @@ class ImageGenerator:
         return await asyncio.shield(task)
 
     def _generation_done(self, task: asyncio.Task[dict[str, str]]) -> None:
-        """释放已完成的任务并接收取消调用方后遗留的异常。"""
+        """清理已结束的任务引用，并消费未捕获异常以抑制 asyncio 未取异常告警。"""
         if self._task is task:
             self._task = None
             self._templates = frozenset()
@@ -420,7 +361,7 @@ class ImageGenerator:
         template_name: str | None = None,
         trigger: NotifyTrigger = "manual",
     ) -> dict[str, str]:
-        """每次共享生成任务只记录一次耗时。"""
+        """执行单次共享生成任务，判定模板完成度、异步触发通知并上报一次总耗时。"""
         started = time.monotonic()
         result: GenerationResult = "failure"
         try:
@@ -474,26 +415,19 @@ class ImageGenerator:
     async def _run_generation(
         self, app: FastAPI, template_name: str | None = None
     ) -> dict[str, str]:
-        """生成图片并更新数据文件。
-
-        执行完整的图片生成流程：
-        1. 从 API 获取数据
-        2. 计算模板上下文
-        3. 将各模板的 HTML 渲染为图片
-        4. 原子更新 cache/data/{date}.json
-
-        template_name 为 None 时渲染所有已配置模板，否则只渲染指定模板。
+        """在跨进程文件锁内完成取数、计算、受限并发渲染与原子落盘。
 
         Args:
-            app: FastAPI 应用实例，服务位于 app.state 中。
-            template_name: 可选模板名称；None 表示渲染所有模板。
+            app: FastAPI 应用实例。
+            template_name: 指定渲染的模板名；为 None 时渲染全部已发现模板。
 
         Returns:
-            模板名称到生成图片文件名的映射，不包含渲染失败的模板。
+            本次已就绪（含锁内 10 秒防抖命中及新落盘成功）的模板名到图片文件名映射。
 
         Raises:
-            StorageError: 未配置模板或所有模板均渲染失败。
-            GenerationBusyError: 其他进程已持有生成锁。
+            ValueError: 指定模板不存在。
+            StorageError: 未配置模板，或没有任何模板成功落盘。
+            GenerationBusyError: 等待跨进程文件锁超时。
         """
         services: AppServices = app.state.services
         logger = app.state.logger
@@ -520,7 +454,7 @@ class ImageGenerator:
                 now = now_business()
                 business_date = now.date()
                 pre_cached: dict[str, str] = {}
-                # 二次检查：获取锁后检查是否已有新生成的文件
+                # 拿到跨进程锁后二次检查：若其他进程或前序任务刚在 10 秒内落盘，直接复用已有图片，仅补渲缺失模板
                 today_str = business_date.isoformat()
                 data_file = data_dir / f"{today_str}.json"
                 if data_file.exists():
@@ -573,6 +507,7 @@ class ImageGenerator:
                     and raw_conc >= 1
                     else 2
                 )
+                # 用信号量限制同时打开的 Playwright 渲染页数，防止多模板并发峰值撑爆容器内存
                 render_semaphore = asyncio.Semaphore(max_conc)
 
                 async def _render_single_template(
@@ -795,22 +730,25 @@ async def _update_data_file(
     batch_images: dict[str, str] | None = None,
     batch_variants: dict[str, list[ImageVariant]] | None = None,
 ) -> dict[str, Any]:
-    """将最新图片信息原子更新到每日数据文件。
+    """合并最新图片与变体映射，经强类型校验后原子更新每日数据文件。
 
     Args:
         data_dir: 数据目录路径（如 "cache/data"）。
-        filename: 生成的图片文件名。
-        template_data: DataComputer 生成的模板数据字典。
-        raw_data: 包含原始 API 响应的数据字典。
-        config: 应用配置。
-        template_name: 渲染所用的模板名称。
-        now: 可选，本次生成使用的业务时间快照。
-        image_variants: 本模板新生成的图片变体列表。
-        batch_images: 可选，多模板并发渲染完成后的文件名映射。
-        batch_variants: 可选，多模板并发渲染完成后的变体列表映射。
+        filename: 单模板模式下的输出图片文件名。
+        template_data: DataComputer 计算出的模板上下文。
+        raw_data: 原始外部数据源字典。
+        config: 应用配置（保留兼容签名）。
+        template_name: 单模板模式下的模板名称。
+        now: 本次生成的业务时间快照。
+        image_variants: 单模板模式下的变体列表。
+        batch_images: 多模板批量写入时的文件名映射（优先于单模板参数）。
+        batch_variants: 多模板批量写入时的变体列表映射。
+
+    Returns:
+        校验并落盘后的完整每日数据字典。
 
     Raises:
-        StorageError: 文件写入失败。
+        StorageError: 文件写入或校验失败。
     """
 
     if now is None:
@@ -824,7 +762,7 @@ async def _update_data_file(
 
         data_file = dir_path / f"{business_date.isoformat()}.json"
 
-        # 缓存新鲜度以写入时间为准；业务字段仍使用时间快照。
+        # updated/updated_at 取真实落盘时刻（展示时区）供 10s 防抖与前端展示；文件名和日历字段绑定业务快照 now，跨午夜渲染不串日
         written_at = datetime.now(get_display_timezone())
         updated_str = written_at.strftime("%Y/%m/%d %H:%M:%S")
         updated_at_ms = int(written_at.timestamp() * 1000)

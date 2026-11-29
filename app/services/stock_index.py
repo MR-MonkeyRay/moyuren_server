@@ -1,4 +1,4 @@
-"""股票指数服务模块。"""
+"""大盘指数行情获取、短 TTL 内存缓存与各市场交易日判定服务。"""
 
 import asyncio
 import logging
@@ -106,13 +106,13 @@ class StockIndexService:
             return ZoneInfo(DEFAULT_TIMEZONE)
 
     async def fetch_indices(self, now: datetime | None = None) -> dict[str, Any]:
-        """获取股票指数数据。
+        """拉取大盘指数行情并计算各市场交易日状态；命中内存 TTL 直接返回，失败优先回退旧缓存。
 
         Args:
-            now: 用于缓存和交易日判断的当前时间。
+            now: 当前参考时间；未传或无时区信息时默认对齐 A 股市场时区。
 
         Returns:
-            包含指数数据和元数据的字典。
+            包含 items、markets、is_trading_day、is_stale 与 is_data_missing 的行情字典。
         """
         if now is None:
             tz = self._get_timezone("A")
@@ -167,7 +167,7 @@ class StockIndexService:
                     stale_data["is_stale"] = True
                     self._record_outcome("stale")
                     return stale_data
-                # 返回占位数据
+                # 无可用历史行情时返回带 is_data_missing=True 的占位结构，模板据此提示“行情更新失败”而不计入旧缓存降级
                 self._record_outcome("failed")
                 return self._get_placeholder_data(now)
 
