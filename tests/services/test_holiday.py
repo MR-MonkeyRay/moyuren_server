@@ -471,3 +471,103 @@ class TestHolidayService:
             result = await service.fetch_holidays()
 
         assert isinstance(result, list)
+
+    @respx.mock
+    @pytest.mark.asyncio
+    async def test_stale_cache_recalculates_days_left_and_purges_expired_and_workday(
+        self, cached_service: CachedHolidayService
+    ) -> None:
+        """跨日回退过期缓存时动态重算 days_left，剔除已结束假期与昨日补班残留，并在今日补班时补齐。"""
+        cache_file = cached_service.cache_dir / "holidays.json"
+        respx.get(url__regex=r".*\.json$").mock(return_value=Response(500))
+
+        # 场景 A：缓存写于 2026-02-14（补班日），在 2026-02-15（春节首日）断网加载
+        cache_file.write_text(
+            json.dumps(
+                {
+                    "date": "2026-02-14",
+                    "data": {
+                        "holidays": [
+                            {
+                                "name": "春节（补班）",
+                                "start_date": "2026-02-14",
+                                "end_date": "2026-02-14",
+                                "duration": 1,
+                                "days_left": 0,
+                                "color": None,
+                                "is_off_day": False,
+                            },
+                            {
+                                "name": "元旦",
+                                "start_date": "2026-01-01",
+                                "end_date": "2026-01-03",
+                                "duration": 3,
+                                "days_left": 0,
+                                "color": None,
+                                "is_off_day": True,
+                            },
+                            {
+                                "name": "春节",
+                                "start_date": "2026-02-15",
+                                "end_date": "2026-02-21",
+                                "duration": 7,
+                                "days_left": 1,
+                                "color": None,
+                                "is_off_day": True,
+                            },
+                            {
+                                "name": "清明节",
+                                "start_date": "2026-04-04",
+                                "end_date": "2026-04-06",
+                                "duration": 3,
+                                "days_left": 49,
+                                "color": None,
+                                "is_off_day": True,
+                            },
+                        ],
+                        "make_up_workdays": ["2026-02-14", "2026-02-28"],
+                    },
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+
+        with (
+            patch.object(HolidayService, "_get_today", return_value=date(2026, 2, 15)),
+            patch(
+                "app.services.daily_cache.today_business",
+                return_value=date(2026, 2, 15),
+            ),
+        ):
+            day15_result = await cached_service.get()
+
+        assert day15_result is not None
+        assert day15_result["make_up_workdays"] == ["2026-02-28"]
+        assert [h["name"] for h in day15_result["holidays"]] == ["春节", "清明节"]
+        assert day15_result["holidays"][0]["days_left"] == 0
+        assert day15_result["holidays"][1]["days_left"] == (
+            date(2026, 4, 4) - date(2026, 2, 15)
+        ).days
+
+        # 场景 B：在 2026-02-28（春节后补班周六）继续断网回退同一份旧缓存，应剔除已结束春节并生成今日补班行
+        with (
+            patch.object(HolidayService, "_get_today", return_value=date(2026, 2, 28)),
+            patch(
+                "app.services.daily_cache.today_business",
+                return_value=date(2026, 2, 28),
+            ),
+        ):
+            day28_result = await cached_service.get()
+
+        assert day28_result is not None
+        assert day28_result["make_up_workdays"] == ["2026-02-28"]
+        assert [h["name"] for h in day28_result["holidays"]] == [
+            "清明节（补班）",
+            "清明节",
+        ]
+        assert day28_result["holidays"][0]["is_off_day"] is False
+        assert day28_result["holidays"][0]["days_left"] == 0
+        assert day28_result["holidays"][1]["days_left"] == (
+            date(2026, 4, 4) - date(2026, 2, 28)
+        ).days

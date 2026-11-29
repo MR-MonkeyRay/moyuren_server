@@ -41,6 +41,91 @@ def _future_make_up_workdays(values: Any, today: date) -> list[str]:
     return sorted(workdays)
 
 
+def refresh_holidays_for_date(
+    holidays: Any,
+    today: date,
+    make_up_workdays: Sequence[str] | None = None,
+) -> list[dict[str, Any]]:
+    """按业务日期动态刷新缓存的节假日列表。
+
+    剔除已过期的假期与过期的单日补班条目，动态重算 ``days_left``；
+    若今日恰逢 ``make_up_workdays`` 中的补班日且列表尚未包含今日补班项，则自动补齐。
+
+    Args:
+        holidays: 缓存中的节假日条目列表。
+        today: 当前业务日期。
+        make_up_workdays: 已按 ``today`` 过滤后的未来/今日补班日期集合。
+
+    Returns:
+        对齐到 ``today`` 的节假日字典列表。
+    """
+    if not isinstance(holidays, list):
+        return []
+
+    refreshed: list[dict[str, Any]] = []
+    today_str = today.isoformat()
+    has_today_workday_entry = False
+
+    for item in holidays:
+        if not isinstance(item, dict):
+            continue
+        start_raw = item.get("start_date")
+        if not isinstance(start_raw, str) or not start_raw:
+            continue
+        end_raw = item.get("end_date") or start_raw
+        if not isinstance(end_raw, str):
+            continue
+        try:
+            start = date.fromisoformat(start_raw)
+            end = date.fromisoformat(end_raw)
+        except ValueError:
+            continue
+
+        # 过滤已结束的假期与过期的补班日
+        if end < today:
+            continue
+
+        # 补班条目（is_off_day=False）仅在补班当天展示
+        is_off_day = item.get("is_off_day", True)
+        if is_off_day is False:
+            if start != today:
+                continue
+            has_today_workday_entry = True
+
+        entry = dict(item)
+        if "days_left" in entry:
+            entry["days_left"] = (start - today).days if start > today else 0
+        refreshed.append(entry)
+
+    if (
+        make_up_workdays
+        and today_str in make_up_workdays
+        and not has_today_workday_entry
+    ):
+        nearest_name = next(
+            (
+                str(h["name"]).removesuffix("（补班）")
+                for h in refreshed
+                if h.get("is_off_day", True) and h.get("name")
+            ),
+            "假期",
+        )
+        refreshed.insert(
+            0,
+            {
+                "name": f"{nearest_name}（补班）",
+                "start_date": today_str,
+                "end_date": today_str,
+                "duration": 1,
+                "days_left": 0,
+                "color": None,
+                "is_off_day": False,
+            },
+        )
+
+    return refreshed
+
+
 class HolidayService:
     """节假日数据服务，获取并处理中国法定节假日信息"""
 
@@ -473,15 +558,19 @@ class CachedHolidayService(DailyCache[dict[str, Any]]):
         )
 
     def load_cache(self) -> dict[str, Any] | None:
-        """读取包含节假日列表与补班日期的日缓存。"""
+        """读取包含节假日列表与补班日期的日缓存，并按今日业务日期动态刷新倒计时。"""
         data = super().load_cache()
         if not isinstance(data, dict) or not isinstance(data.get("holidays"), list):
             return None
+        today = self._service._get_today()
+        make_up_workdays = _future_make_up_workdays(
+            data.get("make_up_workdays"), today
+        )
         return {
-            "holidays": data["holidays"],
-            "make_up_workdays": _future_make_up_workdays(
-                data.get("make_up_workdays"), self._service._get_today()
+            "holidays": refresh_holidays_for_date(
+                data["holidays"], today, make_up_workdays
             ),
+            "make_up_workdays": make_up_workdays,
         }
 
     async def fetch_fresh(self) -> dict[str, Any] | None:
