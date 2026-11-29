@@ -485,7 +485,10 @@ async def main() -> None:
             try:
                 fun_content = await fun_content_service.fetch_content(business_date)
                 raw_data["fun_content"] = fun_content
-                logger.info("Fetched fun content: %s", fun_content.get("title"))
+                if fun_content is None:
+                    logger.warning("Failed to fetch fun content, using default")
+                else:
+                    logger.info("Fetched fun content: %s", fun_content.get("title"))
             except Exception as e:
                 logger.warning(
                     "Failed to fetch fun content, using default: %s",

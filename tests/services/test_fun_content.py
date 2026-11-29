@@ -2,9 +2,10 @@
 
 import json
 import logging
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
+from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
@@ -12,6 +13,7 @@ import respx
 from httpx import Response
 
 from app.core.config import FunContentEndpoint, FunContentSource, InstancesConfig
+from app.services.compute import DomainDataAggregator
 from app.services.fun_content import CachedFunContentService, FunContentService
 
 
@@ -31,7 +33,10 @@ class TestFunContentService:
                     display_title="💬 一言",
                 ),
                 FunContentEndpoint(
-                    name="joke", url="https://api.example.com/joke", data_path="data.content", display_title="🤣 冷笑话"
+                    name="joke",
+                    url="https://api.example.com/joke",
+                    data_path="data.content",
+                    display_title="🤣 冷笑话",
                 ),
             ],
         )
@@ -45,7 +50,6 @@ class TestFunContentService:
     @pytest.mark.asyncio
     async def test_fetch_content_success(self, service: FunContentService) -> None:
         """测试成功获取内容。"""
-        # 打乱顺序取决于日期，因此 mock 两个端点
         respx.get("https://api.example.com/hitokoto").mock(
             return_value=Response(200, json={"data": {"hitokoto": "生活不止眼前的苟且"}})
         )
@@ -55,7 +59,7 @@ class TestFunContentService:
 
         result = await service.fetch_content(date(2026, 2, 4))
 
-        # 应从其中一个端点获取内容
+        assert result is not None
         assert "title" in result
         assert "content" in result
         assert result["type"] in {"hitokoto", "joke"}
@@ -76,6 +80,7 @@ class TestFunContentService:
 
         result = await service.fetch_content(date(2026, 2, 4))
 
+        assert result is not None
         assert result["content"] in {"共享连接"}
         assert client.get.await_count >= 1
         assert all(
@@ -114,7 +119,9 @@ class TestFunContentService:
 
     @respx.mock
     @pytest.mark.asyncio
-    async def test_fetch_content_fallback_to_second_endpoint(self, service: FunContentService) -> None:
+    async def test_fetch_content_fallback_to_second_endpoint(
+        self, service: FunContentService
+    ) -> None:
         """测试首个端点失败时回退到第二个端点。"""
         respx.get("https://api.example.com/hitokoto").mock(return_value=Response(500))
         respx.get("https://api.example.com/joke").mock(
@@ -123,48 +130,57 @@ class TestFunContentService:
 
         result = await service.fetch_content(date(2026, 2, 4))
 
-        # 应从其中一个端点获取内容
-        assert "content" in result
-        assert result["content"] != ""
+        assert result is not None
+        assert result["content"] == "这是一个笑话"
 
     @respx.mock
     @pytest.mark.asyncio
-    async def test_fetch_content_all_fail_returns_default(self, service: FunContentService) -> None:
-        """测试所有端点失败时返回默认内容。"""
+    async def test_fetch_content_all_fail_returns_none(
+        self, service: FunContentService
+    ) -> None:
+        """测试所有端点失败时返回 None，交由上层缓存与聚合器处理降级。"""
         respx.get("https://api.example.com/hitokoto").mock(return_value=Response(500))
         respx.get("https://api.example.com/joke").mock(return_value=Response(500))
 
         result = await service.fetch_content(date(2026, 2, 4))
 
-        assert result["title"] == "🐟 摸鱼小贴士"
-        assert "摸鱼" in result["content"]
-        assert result["type"] == "default"
+        assert result is None
 
     @respx.mock
     @pytest.mark.asyncio
-    async def test_fetch_content_timeout_fallback(self, service: FunContentService) -> None:
+    async def test_fetch_content_timeout_fallback(
+        self, service: FunContentService
+    ) -> None:
         """测试端点超时时的回退。"""
-        respx.get("https://api.example.com/hitokoto").mock(side_effect=httpx.TimeoutException("Timeout"))
+        respx.get("https://api.example.com/hitokoto").mock(
+            side_effect=httpx.TimeoutException("Timeout")
+        )
         respx.get("https://api.example.com/joke").mock(
             return_value=Response(200, json={"data": {"content": "笑话内容"}})
         )
 
         result = await service.fetch_content(date(2026, 2, 4))
 
-        assert "content" in result
+        assert result is not None
+        assert result["content"] == "笑话内容"
 
     @respx.mock
     @pytest.mark.asyncio
-    async def test_fetch_content_empty_content_skipped(self, service: FunContentService) -> None:
+    async def test_fetch_content_empty_content_skipped(
+        self, service: FunContentService
+    ) -> None:
         """测试跳过空内容。"""
-        respx.get("https://api.example.com/hitokoto").mock(return_value=Response(200, json={"data": {"hitokoto": ""}}))
+        respx.get("https://api.example.com/hitokoto").mock(
+            return_value=Response(200, json={"data": {"hitokoto": ""}})
+        )
         respx.get("https://api.example.com/joke").mock(
             return_value=Response(200, json={"data": {"content": "有效内容"}})
         )
 
         result = await service.fetch_content(date(2026, 2, 4))
 
-        assert result["content"] != ""
+        assert result is not None
+        assert result["content"] == "有效内容"
 
     def test_shuffle_by_date_consistent(self, service: FunContentService) -> None:
         """测试同一日期的打乱结果一致。"""
@@ -173,27 +189,24 @@ class TestFunContentService:
         result1 = service._shuffle_by_date(date1)
         result2 = service._shuffle_by_date(date1)
 
-        # 同一日期应生成相同顺序
         assert [e.name for e in result1] == [e.name for e in result2]
 
     def test_shuffle_by_date_different_dates(self, service: FunContentService) -> None:
-        """测试不同日期的打乱结果不同。"""
-        # 注意：不同日期偶尔也会恰好打乱成相同顺序，
-        # 此时测试可能失败，但概率很低
+        """测试不同日期的打乱不抛错且长度一致。"""
         date1 = date(2026, 2, 4)
         date2 = date(2026, 2, 5)
 
         result1 = service._shuffle_by_date(date1)
         result2 = service._shuffle_by_date(date2)
 
-        # 不同日期可能生成不同顺序
-        # 这里只验证函数运行时不出错
         assert len(result1) == len(result2)
 
     @respx.mock
     @pytest.mark.asyncio
-    async def test_fetch_content_whitespace_only_skipped(self, service: FunContentService) -> None:
-        """测试跳过仅含空白的内容。"""
+    async def test_fetch_content_whitespace_only_skipped(
+        self, service: FunContentService
+    ) -> None:
+        """测试所有端点仅含空白或失败时返回 None。"""
         respx.get("https://api.example.com/hitokoto").mock(
             return_value=Response(200, json={"data": {"hitokoto": "   "}})
         )
@@ -201,20 +214,22 @@ class TestFunContentService:
 
         result = await service.fetch_content(date(2026, 2, 4))
 
-        # 应回退到默认内容
-        assert result["title"] == "🐟 摸鱼小贴士"
+        assert result is None
 
     @respx.mock
     @pytest.mark.asyncio
-    async def test_fetch_content_invalid_json_structure(self, service: FunContentService) -> None:
-        """测试妥善处理无效的 JSON 结构。"""
-        respx.get("https://api.example.com/hitokoto").mock(return_value=Response(200, json={"wrong": "structure"}))
+    async def test_fetch_content_invalid_json_structure(
+        self, service: FunContentService
+    ) -> None:
+        """测试妥善处理无效的 JSON 结构并在全失败时返回 None。"""
+        respx.get("https://api.example.com/hitokoto").mock(
+            return_value=Response(200, json={"wrong": "structure"})
+        )
         respx.get("https://api.example.com/joke").mock(return_value=Response(500))
 
         result = await service.fetch_content(date(2026, 2, 4))
 
-        # 应回退到默认内容
-        assert result["title"] == "🐟 摸鱼小贴士"
+        assert result is None
 
     @pytest.mark.parametrize(
         "payload",
@@ -302,13 +317,14 @@ class TestFunContentInstanceSwitching:
 
         result = await service.fetch_content(date(2026, 2, 4))
 
+        assert result is not None
         assert result["content"] in {"实例一言", "实例笑话"}
         assert result["title"] != "🐟 摸鱼小贴士"
         assert result["type"] in {"hitokoto", "joke"}
 
 
 class TestCachedFunContentService:
-    """趣味内容缓存兼容性测试。"""
+    """趣味内容缓存兼容性与降级闭环测试。"""
 
     @pytest.fixture
     def config(self) -> FunContentSource:
@@ -360,3 +376,67 @@ class TestCachedFunContentService:
         )
 
         assert service.load_cache() == legacy
+
+    def test_poisoned_default_cache_is_rejected(
+        self, config: FunContentSource, tmp_path: Path
+    ) -> None:
+        """旧版因全端点失败写入的 type=='default' 脏缓存应被拒绝加载。"""
+        service = CachedFunContentService(config, logging.getLogger(__name__), tmp_path)
+        poisoned = {
+            "title": "🐟 摸鱼小贴士",
+            "content": "工作再忙，也要记得摸鱼。适当休息，效率更高！",
+            "type": "default",
+        }
+        cache_data = {
+            "date": service.cache_key(),
+            "data": poisoned,
+            "fetched_at": 0,
+        }
+        (tmp_path / "fun_content.json").write_text(
+            json.dumps(cache_data, ensure_ascii=False), encoding="utf-8"
+        )
+
+        assert service.is_cache_valid() is False
+        assert service.load_cache() is None
+
+    @respx.mock
+    @pytest.mark.asyncio
+    async def test_all_endpoints_fail_falls_back_to_stale_cache(
+        self, config: FunContentSource, tmp_path: Path
+    ) -> None:
+        """网络全挂时回退至昨日有效缓存并记录 stale_fallback 状态，而非覆盖为默认鸡汤。"""
+        respx.get("https://api.example.com/hitokoto").mock(return_value=Response(503))
+        service = CachedFunContentService(config, logging.getLogger(__name__), tmp_path)
+        stale_payload = {"title": "今日灵感", "content": "昨日佳句", "type": "hitokoto"}
+        (tmp_path / "fun_content.json").write_text(
+            json.dumps(
+                {"date": "2020-01-01", "data": stale_payload, "fetched_at": 0},
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+
+        result = await service.get()
+
+        assert result == stale_payload
+        assert service.last_outcome == "stale"
+
+    @respx.mock
+    @pytest.mark.asyncio
+    async def test_all_endpoints_fail_without_cache_activates_fallback_mode(
+        self, config: FunContentSource, tmp_path: Path
+    ) -> None:
+        """首次启动全断网时返回 None，驱动 DomainDataAggregator 正常点亮 is_fallback_mode。"""
+        respx.get("https://api.example.com/hitokoto").mock(return_value=Response(503))
+        service = CachedFunContentService(config, logging.getLogger(__name__), tmp_path)
+
+        fun_result = await service.get()
+        assert fun_result is None
+        assert service.last_outcome == "failed"
+
+        aggregator = DomainDataAggregator()
+        context = aggregator.aggregate(
+            {"news": None, "stock_indices": None, "fun_content": fun_result},
+            now=datetime(2026, 2, 4, 10, 0, tzinfo=ZoneInfo("Asia/Shanghai")),
+        )
+        assert context["is_fallback_mode"] is True

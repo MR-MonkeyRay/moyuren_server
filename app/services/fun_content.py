@@ -22,12 +22,6 @@ logger = logging.getLogger(__name__)
 class FunContentService:
     """从多个 API 获取趣味内容的服务。"""
 
-    _DEFAULT_CONTENT = {
-        "title": "🐟 摸鱼小贴士",
-        "content": "工作再忙，也要记得摸鱼。适当休息，效率更高！",
-        "type": "default",
-    }
-
     def __init__(
         self,
         config: FunContentSource,
@@ -65,16 +59,18 @@ class FunContentService:
             ) as client:
                 yield client
 
-    async def fetch_content(self, target_date: date) -> dict[str, str]:
+    async def fetch_content(self, target_date: date) -> dict[str, str] | None:
         """按日期随机选择并获取趣味内容。
 
         以日期为随机种子，保证同一天选择一致；主端点失败时回退到其他端点。
+        当所有端点均失败时返回 ``None``，交由上层 ``DailyCache`` 执行过期缓存回退与指标统计，
+        并由 ``DomainDataAggregator`` 统一注入兜底文案与离线降级判定。
 
         Args:
             target_date: 用作随机种子的日期。
 
         Returns:
-            含 'title'、'content'、'type' 键的字典。
+            成功时返回含 ``title``、``content``、``type`` 键的字典；全部失败时返回 ``None``。
         """
         endpoints = self._shuffle_by_date(target_date)
 
@@ -85,8 +81,8 @@ class FunContentService:
                     logger.info("Successfully fetched content from %s", endpoint.name)
                     return result
 
-        logger.warning("All fun content endpoints failed, using default")
-        return self._DEFAULT_CONTENT.copy()
+        logger.warning("All fun content endpoints failed")
+        return None
 
     def _shuffle_by_date(self, target_date: date) -> list[FunContentEndpoint]:
         """以日期为种子打乱端点顺序，保证每日选择稳定。
@@ -115,7 +111,7 @@ class FunContentService:
             endpoint: 端点配置。
 
         Returns:
-            成功返回含 'title'、'content'、'type' 的字典，否则 None。
+            成功返回含 ``title``、``content``、``type`` 的字典，否则 ``None``。
         """
         result = await self._router.fetch_json(
             client,
@@ -132,14 +128,14 @@ class FunContentService:
         }
 
     def _extract_content(self, data: Any, endpoint: FunContentEndpoint) -> str | None:
-        """从端点响应中提取可用文案.
+        """从端点响应中提取可用文案。
 
         Args:
-            data: 端点返回的 JSON 数据.
-            endpoint: 端点配置, 提供 data_path.
+            data: 端点返回的 JSON 数据。
+            endpoint: 端点配置，提供 data_path。
 
         Returns:
-            去空白后的文案字符串; 缺失或为空时返回 None.
+            去空白后的文案字符串；缺失或为空时返回 None。
         """
         if not isinstance(data, dict):
             logger.debug("No valid content from %s", endpoint.name)
@@ -203,6 +199,24 @@ class CachedFunContentService(DailyCache[dict[str, str]]):
             proxy_url=proxy_url,
             instances=instances,
         )
+
+    def is_cache_valid(self) -> bool:
+        """检查缓存是否有效，同时拒绝旧版遗留的默认兜底脏缓存。"""
+        if not super().is_cache_valid():
+            return False
+        return self.load_cache() is not None
+
+    def load_cache(self) -> dict[str, str] | None:
+        """加载缓存内容，过滤非字典或旧版 ``type=='default'`` 兜底脏数据。"""
+        data = super().load_cache()
+        if not isinstance(data, dict):
+            return None
+        if data.get("type") == "default" or not str(data.get("content", "")).strip():
+            self.logger.warning(
+                "Ignoring fallback/empty fun_content cache entry to allow proper recovery"
+            )
+            return None
+        return data
 
     async def fetch_fresh(self) -> dict[str, str] | None:
         """从网络获取新鲜数据。

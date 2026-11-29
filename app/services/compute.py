@@ -269,7 +269,7 @@ class DomainDataAggregator:
         is_fallback_mode = (
             news_list == self._default_news()  # 新闻使用默认值
             and (stock_indices is None or stock_indices.get("is_data_missing"))  # 股票数据缺失
-            and history.get("content") == self._DEFAULT_HISTORY  # 趣味内容使用默认值
+            and history.get("content") == self._default_history_content()  # 趣味内容使用默认值
         )
 
         return {
@@ -716,6 +716,10 @@ class DomainDataAggregator:
 
         return {"yi": yi, "ji": ji}
 
+    def _default_history_content(self) -> str:
+        """返回符合单条长度限制的默认趣味兜底文案。"""
+        return self._truncate(self._DEFAULT_HISTORY, self._text_limits.fun_content)
+
     def _compute_history(self, raw_data: dict[str, Any]) -> dict[str, str]:
         """提取用于展示的趣味内容。
 
@@ -723,10 +727,14 @@ class DomainDataAggregator:
             raw_data: 包含 fun_content 键的原始数据字典。
 
         Returns:
-            包含 title 和 content 键的字典；源数据提供 type 时也一并返回。
+            包含 title 和 content 键的字典；源数据提供有效 type 时也一并返回。
         """
         fun_content = raw_data.get("fun_content")
-        if fun_content and isinstance(fun_content, dict):
+        if (
+            fun_content
+            and isinstance(fun_content, dict)
+            and fun_content.get("type") != "default"
+        ):
             raw_title = fun_content.get("title") or "🐟 摸鱼小贴士"
             raw_content = fun_content.get("content") or self._DEFAULT_HISTORY
             history = {
@@ -737,7 +745,10 @@ class DomainDataAggregator:
             if isinstance(content_type, str) and content_type:
                 history["type"] = content_type
             return history
-        return {"title": "🐟 摸鱼小贴士", "content": self._DEFAULT_HISTORY}
+        return {
+            "title": self._truncate("🐟 摸鱼小贴士", self._text_limits.fun_content),
+            "content": self._default_history_content(),
+        }
 
     def _compute_news_list(self, raw_data: dict[str, Any]) -> list[dict[str, Any]]:
         """提取或生成新闻列表。
