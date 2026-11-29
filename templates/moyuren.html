@@ -217,22 +217,23 @@
         body {
             background-color: var(--bg-body);
             font-family: var(--font-body);
-            min-height: 100vh;
+            min-height: 0;
             width: 100vw;
             display: flex;
             justify-content: center;
-            align-items: center;
-            padding: 22px 0;
+            align-items: flex-start;
+            padding: 24px 0;
         }
 
-        /* 核心容器：锁定A4比例，高度自适应屏幕 */
+        /* 核心容器：宽度稳定锁定，高度贴合内容自然伸缩 */
         .poster {
             width: 90vw;
             max-width: 760px;
-            min-height: 1030px;
             background-color: var(--bg-paper);
             border-radius: 8px;
-            box-shadow: 20px 20px 60px #bebebe, -20px -20px 60px #ffffff;
+            box-shadow:
+                20px 20px 60px color-mix(in srgb, var(--bg-body) 76%, #000000 24%),
+                -16px -16px 48px color-mix(in srgb, var(--bg-paper) 75%, #ffffff 25%);
             padding: 24px;
             display: flex;
             flex-direction: column;
@@ -276,7 +277,7 @@
 
         /* --- 第一排：头部 (固定高度) --- */
         .row-header {
-            height: 170px;
+            min-height: 170px;
             flex-shrink: 0;
             display: flex;
             gap: var(--spacing);
@@ -313,7 +314,7 @@
             display: flex;
             justify-content: space-between;
             align-items: center;
-            padding: 0 30px;
+            padding: 14px 30px;
         }
         .date-left { display: flex; flex-direction: column; }
         .big-day {
@@ -341,7 +342,7 @@
         .lunar-text { font-size: 16px; color: var(--text-grey); }
         
         .weekend-wrap { margin-top: 10px; font-size: 14px; color: var(--text-grey); display: flex; align-items: baseline; justify-content: flex-end; }
-        .weekend-num { font-size: 20px; font-weight: 800; color: var(--orange-main); margin: 0 4px; }
+        .weekend-num { font-size: 20px; font-weight: 800; color: var(--orange-main); margin: 0 4px; font-variant-numeric: tabular-nums; }
         .off-work-wrap { white-space: nowrap; margin-top: 5px; font-size: 12px; color: var(--text-grey); text-align: right; }
         /* 周末当天特殊样式 - 柔和橙色系，与节气框统一风格 */
         .weekend-wrap.is-weekend {
@@ -410,7 +411,7 @@
             line-height: 1.4;
         }
         .days-num {
-            font-size: 24px; font-weight: 700; color: var(--text-dark); margin: 0 4px;
+            font-size: 24px; font-weight: 700; color: var(--text-dark); margin: 0 4px; font-variant-numeric: tabular-nums;
             font-family: var(--font-number);
             /* 数字阴影 */
             text-shadow: 1px 1px 2px rgba(30, 41, 59, 0.1);
@@ -481,14 +482,14 @@
             min-width: 0;
             display: flex;
             flex-direction: column;
-            align-self: flex-start;
         }
         .history-content {
             font-size: 17px;
             line-height: 1.6;
             color: #555;
             text-align: justify;
-            /* 文本已在计算层限长，卡片随内容增高，避免放大字号后截断。 */
+            white-space: pre-line;
+            /* 文本已在计算层限长，卡片随内容增高并与左卡等高对齐。 */
         }
         .history-content.short { font-size: 22px; line-height: 1.55; }
         .history-content.medium { font-size: 19px; line-height: 1.55; }
@@ -540,7 +541,7 @@
             padding-top: 8px;
             border-top: 1px dashed rgba(0,0,0,0.1);
             text-align: right;
-            font-size: 10px;
+            font-size: 11px;
             color: var(--text-light);
             font-family: var(--font-number);
         }
@@ -655,6 +656,7 @@
             font-family: var(--font-number);
             font-weight: 600;
             font-size: 12px;
+            font-variant-numeric: tabular-nums;
             padding: 2px 8px;
             border-radius: 6px;
             min-width: 64px;
@@ -699,7 +701,7 @@
             padding-top: 8px;
             border-top: 1px dashed rgba(0,0,0,0.1);
             text-align: right;
-            font-size: 10px;
+            font-size: 11px;
             color: var(--text-light);
             font-family: var(--font-number);
         }
@@ -781,11 +783,12 @@
         .h-num {
             font-size: 27px; font-weight: 800;
             font-family: var(--font-number);
+            font-variant-numeric: tabular-nums;
             /* 倒计时数字阴影 */
             text-shadow: 1px 1px 3px rgba(0,0,0,0.1);
         }
         .h-unit {
-            font-size: 9px; color: var(--text-light);
+            font-size: 11px; color: var(--text-light);
             font-family: var(--font-number);
         }
 
@@ -883,7 +886,7 @@
             align-items: center;
             flex-wrap: wrap;
             gap: 6px;
-            font-size: 9px;
+            font-size: 11px;
             color: #596579;
             letter-spacing: 0.03em;
         }
@@ -1284,11 +1287,10 @@
 
             run();
 
-            // Re-run on window resize, debounced
-            let resizeTimeout;
+            // 视口高度收敛调整后同步重算可见节假日，避免无头截图与 150ms 防抖竞态
             window.addEventListener('resize', () => {
-                clearTimeout(resizeTimeout);
-                resizeTimeout = setTimeout(run, 150);
+                setVisibleHolidays();
+                requestAnimationFrame(setVisibleHolidays);
             });
         });
     </script>

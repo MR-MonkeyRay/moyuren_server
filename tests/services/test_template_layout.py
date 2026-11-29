@@ -147,3 +147,51 @@ def test_off_work_text_uses_chinese_units(
     assert "h " not in text
     assert "m" not in text
     assert "\n" not in text
+
+
+@pytest.mark.parametrize(("raw_collins", "expected_stars"), [("4", "⭐⭐⭐⭐"), ("bad", None), (6, "⭐⭐⭐⭐⭐")])
+def test_cute_daily_english_collins_string_or_invalid_never_crashes(
+    raw_collins: object, expected_stars: str | None
+) -> None:
+    """moyuren_cute 模板对字符串或脏 collins 字段进行安全整数转换，绝不抛 TypeError。"""
+    html = _render(
+        "moyuren_cute.html",
+        show_daily_english=True,
+        daily_english={
+            "word": "resilient",
+            "phonetic": "/rɪˈzɪliənt/",
+            "translation": "adj. 有韧性的",
+            "definition": "able to recover quickly",
+            "collins": raw_collins,
+            "oxford": True,
+            "tag": ["cet6"],
+        },
+    )
+    assert "resilient" in html
+    if expected_stars is None:
+        assert "english-tag collins" not in html
+    else:
+        assert expected_stars in html
+
+
+def test_cute_closed_stock_market_uses_neutral_flat_styling() -> None:
+    """moyuren_cute 模板在休市状态下不得继续渲染红涨绿跌情绪底色。"""
+    html = _render(
+        "moyuren_cute.html",
+        show_stock=True,
+        stock_indices={
+            "is_data_missing": False,
+            "updated": "2026-02-07 15:00:00",
+            "indices": [
+                {
+                    "name": "上证指数",
+                    "price": "3300.00",
+                    "change_pct": "+1.23%",
+                    "trend": "up",
+                    "is_trading_day": False,
+                }
+            ],
+        },
+    )
+    assert 'class="stock-item stock-closed trend-flat"' in html
+    assert 'class="stock-item trend-up"' not in html
