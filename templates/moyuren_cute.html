@@ -843,9 +843,10 @@
           <div class="english-phonetic">{{ daily_english.phonetic }}</div>
           {% endif %}
         </div>
-        {% if daily_english.tag or daily_english.collins or daily_english.oxford %}
+        {% set raw_collins = '' if (daily_english.collins is boolean or daily_english.collins is none) else (daily_english.collins | string | trim) %}
+        {% set collins_stars = (raw_collins | int(default=0)) if raw_collins.isdigit() else 0 %}
+        {% if daily_english.tag or collins_stars > 0 or daily_english.oxford %}
         <div class="english-tags">
-          {% set collins_stars = daily_english.collins | int(default=0) %}
           {% if collins_stars > 0 %}
           <div class="english-tag collins">
             {% for _ in range([collins_stars, 5]|min) %}⭐{% endfor %}
@@ -1123,8 +1124,15 @@
       <span class="fallback-badge">Fallback Mode</span>
       {% endif %}
       {% if data_freshness is defined and data_freshness.is_stale %}
+      {% set cute_hide_news = (show_news is defined and not show_news) %}
+      {% set cute_non_news_stale = (data_freshness.stale_sources | default([]) | reject('equalto', 'news') | list) %}
+      {% if not cute_hide_news %}
       <span>{{ ('数据日期 ' ~ data_freshness.source_date ~ '（非当日）') if (data_freshness.news_is_stale and data_freshness.source_date) else '部分数据为缓存' }}</span>
       <span>·</span>
+      {% elif cute_non_news_stale or data_freshness.stale_sources is not defined %}
+      <span>部分数据为缓存</span>
+      <span>·</span>
+      {% endif %}
       {% endif %}
       <span>{{ github_url | default('MR-MonkeyRay/moyuren_server') }}</span>
       <span>·</span>

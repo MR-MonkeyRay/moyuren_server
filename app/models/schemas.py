@@ -282,11 +282,13 @@ class StockIndicesSchema(BaseModel):
 
 
 class GoldPriceSchema(BaseModel):
-    """金价数据模型（保留上游 API 的原始值）。"""
+    """金价数据模型（保留上游 API 的原始值及可选日涨跌参考字段）。"""
 
     today_price: str | float | None = Field(None, description="今日金价")
     sell_price: str | float | None = Field(None, description="黄金回收价")
     unit: str = Field("元/克", description="价格单位")
+    change_pct: float | None = Field(None, description="今日金价涨跌幅百分比")
+    yesterday_price: str | float | None = Field(None, description="昨日金价/前收盘价")
 
 
 class DailyEnglishSchema(BaseModel):

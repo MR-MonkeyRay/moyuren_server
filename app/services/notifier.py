@@ -18,7 +18,7 @@ import httpx
 
 from app.core.config import NotifyConfig, NotifyTrigger, WebhookConfig
 from app.core.errors import StorageError, WebhookDeliveryError
-from app.core.filelock import async_file_lock
+from app.core.filelock import async_file_lock, run_in_thread_shielded
 from app.core.fileutil import set_output_permissions
 from app.core.metrics import record_notify
 from app.core.network import create_async_client, safe_exception_for_log
@@ -182,7 +182,7 @@ class WebhookNotifier:
                     record_notify(webhook.name, "success")
                     self._state["sent"].setdefault(webhook.name, {})[template] = data.get("updated_at", "")
                     try:
-                        self._save_state()
+                        await run_in_thread_shielded(self._save_state)
                     except Exception as exc:
                         self._logger.warning(
                             "Notification state write failed: %s", safe_exception_for_log(exc)

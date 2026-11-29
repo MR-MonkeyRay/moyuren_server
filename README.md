@@ -494,7 +494,7 @@ uvicorn app.main:app --reload
 `templates/fonts/` 下的本地 WOFF2 子集字体均采用 SIL Open Font License 1.1（许可证全文见 `templates/fonts/licenses/`）。当模板新增静态文案或需更新子集字符范围时，可在安装开发依赖（含 `fonttools[woff]`）后执行：
 
 ```bash
-python scripts/build_fonts.py
+python scripts/build_fonts.py --src /path/to/font-sources --out templates/fonts
 ```
 
 ## 许可证

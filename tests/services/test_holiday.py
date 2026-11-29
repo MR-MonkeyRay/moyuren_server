@@ -563,7 +563,7 @@ class TestHolidayService:
         assert day28_result is not None
         assert day28_result["make_up_workdays"] == ["2026-02-28"]
         assert [h["name"] for h in day28_result["holidays"]] == [
-            "清明节（补班）",
+            "春节（补班）",
             "清明节",
         ]
         assert day28_result["holidays"][0]["is_off_day"] is False

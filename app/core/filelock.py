@@ -8,7 +8,6 @@ import asyncio
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 import errno
-import functools
 import logging
 import os
 from pathlib import Path
@@ -53,13 +52,11 @@ async def run_in_thread_shielded[T](
     Returns:
         同步函数的返回值。
     """
-    loop = asyncio.get_running_loop()
-    call = functools.partial(func, *args, **kwargs)
-    future = loop.run_in_executor(None, call)
+    task = asyncio.create_task(asyncio.to_thread(func, *args, **kwargs))
     try:
-        return await asyncio.shield(future)
+        return await asyncio.shield(task)
     except asyncio.CancelledError:
-        await asyncio.gather(future, return_exceptions=True)
+        await asyncio.gather(task, return_exceptions=True)
         raise
 
 

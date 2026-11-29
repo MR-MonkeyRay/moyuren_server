@@ -5,14 +5,13 @@ import logging
 import time
 from datetime import datetime
 from pathlib import Path
-from collections.abc import Callable
 from typing import Any, cast
 
 from fastapi import FastAPI
 
 from app.core.config import NotifyTrigger
 from app.core.errors import GenerationBusyError, StorageError
-from app.core.filelock import FileLockTimeout, async_file_lock
+from app.core.filelock import FileLockTimeout, async_file_lock, run_in_thread_shielded
 from app.core.metrics import (
     GenerationResult,
     record_generation_duration,
@@ -30,16 +29,6 @@ INFLIGHT_WAIT_TIMEOUT_SEC = 90
 
 # 保留后台清理任务的引用，直到完成回调将其释放。
 _cleanup_tasks: set[asyncio.Task[None]] = set()
-
-
-async def _run_in_thread_shielded[T](func: Callable[..., T], /, *args: Any) -> T:
-    """在工作线程执行落盘操作；若协程被取消，等待线程完成后再传播取消。"""
-    task = asyncio.create_task(asyncio.to_thread(func, *args))
-    try:
-        return await asyncio.shield(task)
-    except asyncio.CancelledError:
-        await asyncio.gather(task, return_exceptions=True)
-        raise
 
 
 def _read_data_file(data_file: Path) -> dict | None:
@@ -611,7 +600,7 @@ class ImageGenerator:
 
                             image_variants: list[ImageVariant] = []
                             try:
-                                image_variants = await _run_in_thread_shielded(
+                                image_variants = await run_in_thread_shielded(
                                     generate_variants,
                                     images_dir / filename,
                                     templates_config.config,
@@ -817,6 +806,8 @@ async def _update_data_file(
         template_name: 渲染所用的模板名称。
         now: 可选，本次生成使用的业务时间快照。
         image_variants: 本模板新生成的图片变体列表。
+        batch_images: 可选，多模板并发渲染完成后的文件名映射。
+        batch_variants: 可选，多模板并发渲染完成后的变体列表映射。
 
     Raises:
         StorageError: 文件写入失败。
@@ -851,13 +842,22 @@ async def _update_data_file(
 
         if batch_images is not None:
             existing_images.update(batch_images)
+            for batch_tname in batch_images:
+                existing_variants[batch_tname] = (
+                    (batch_variants.get(batch_tname) or [])
+                    if batch_variants is not None
+                    else []
+                )
+            if batch_variants is not None:
+                for batch_tname, batch_vars in batch_variants.items():
+                    existing_variants[batch_tname] = batch_vars or []
         else:
             existing_images[template_name] = filename
-        if batch_variants is not None:
-            for batch_tname, batch_vars in batch_variants.items():
-                existing_variants[batch_tname] = batch_vars or []
-        elif batch_images is None:
-            existing_variants[template_name] = image_variants or []
+            existing_variants[template_name] = (
+                (batch_variants.get(template_name) or [])
+                if batch_variants is not None
+                else (image_variants or [])
+            )
 
         data = build_daily_data_payload(
             date_str=business_date.isoformat(),
@@ -873,4 +873,4 @@ async def _update_data_file(
         DailyDataFile.model_validate(data).save_atomic(data_file)
         return data
 
-    return await _run_in_thread_shielded(_write_data)
+    return await run_in_thread_shielded(_write_data)

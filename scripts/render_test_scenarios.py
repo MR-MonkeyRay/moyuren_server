@@ -6,7 +6,6 @@ import asyncio
 import copy
 import logging
 import sys
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -25,7 +24,7 @@ from app.core.config import (
 from app.core.logging import setup_logging
 from app.core.network import safe_exception_for_log
 from app.services.browser import browser_manager
-from app.services.calendar import init_timezones
+from app.services.calendar import init_timezones, now_business, today_business
 from app.services.compute import DataComputer
 from app.services.fetcher import DataFetcher
 from app.services.fun_content import FunContentService
@@ -358,9 +357,7 @@ async def get_base_template_data(
     raw_data["fun_content"] = None
     if fun_content_service:
         try:
-            from datetime import date
-
-            fun_content = await fun_content_service.fetch_content(date.today())
+            fun_content = await fun_content_service.fetch_content(today_business())
             raw_data["fun_content"] = fun_content
         except Exception as e:
             logger.warning("获取趣味内容失败: %s", safe_exception_for_log(e, proxy_url))
@@ -438,7 +435,7 @@ async def render_scenario(
         最终测试图片的路径。
     """
     filename = await image_renderer.render(template_data)
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    timestamp = now_business().strftime("%Y%m%d_%H%M%S")
     output_name = build_output_filename(scenario_name, timestamp)
 
     source_path = Path(images_dir) / filename

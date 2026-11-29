@@ -109,14 +109,14 @@
         "is_trading_day": false
       }
     ],
-    "updated": "2026-02-13 15:00",
+    "updated": "2026/02/13 15:00:00",
     "updated_at": 1770966000000,
     "trading_day": {
       "A": false,
       "HK": false,
       "US": true
     },
-    "is_stale": true
+    "is_stale": false
   },
   "gold_price": {
     "today_price": "791.30",

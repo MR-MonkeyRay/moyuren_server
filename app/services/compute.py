@@ -315,6 +315,27 @@ class DomainDataAggregator:
             result["translation"] = self._truncate(
                 translation, self._text_limits.daily_english_translation
             )
+        raw_collins = result.get("collins")
+        if raw_collins is not None:
+            if isinstance(raw_collins, bool):
+                result["collins"] = None
+            elif isinstance(raw_collins, int):
+                result["collins"] = min(raw_collins, 5) if raw_collins > 0 else None
+            elif isinstance(raw_collins, float):
+                result["collins"] = (
+                    min(int(raw_collins), 5)
+                    if math.isfinite(raw_collins) and raw_collins >= 1
+                    else None
+                )
+            elif isinstance(raw_collins, str):
+                stripped = raw_collins.strip()
+                result["collins"] = (
+                    min(int(stripped), 5)
+                    if stripped.isdigit() and int(stripped) > 0
+                    else None
+                )
+            else:
+                result["collins"] = None
         return result
 
     def _compute_theme(

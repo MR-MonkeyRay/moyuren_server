@@ -305,7 +305,11 @@ class CachedDataFetcher(DailyCache[dict[str, Any]]):
             获取的数据字典，如果获取失败返回 None
         """
         try:
-            result = await self._fetcher.fetch()
+            result = (
+                await self._fetcher.fetch(target_date=self._active_target_date)
+                if self._active_target_date is not None
+                else await self._fetcher.fetch()
+            )
             return {"news": result} if result is not None else None
         except Exception as e:
             self.logger.error("Failed to fetch data: %s", e)

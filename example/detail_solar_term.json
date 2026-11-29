@@ -119,7 +119,7 @@
         "is_trading_day": true
       }
     ],
-    "updated": "2026-02-04 10:30",
+    "updated": "2026/02/04 10:30:00",
     "updated_at": 1770172200000,
     "trading_day": {
       "A": true,

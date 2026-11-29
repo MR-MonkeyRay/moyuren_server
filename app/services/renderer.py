@@ -256,7 +256,8 @@ class ImageRenderer:
         degraded_box = _active_render_degraded.get()
         if degraded_box is not None:
             degraded_box[0] = False
-        self._render_degraded = False
+        else:
+            self._render_degraded = False
         html_content = self._render_template(data, template_item)
         self.logger.info(
             "Rendered HTML for '%s' (%s bytes)", template_item.name, len(html_content)
@@ -655,6 +656,7 @@ class ImageRenderer:
         """保持字体请求可中止，并按需缓存远程资源。"""
         fonts = _FontRequests(logger=self.logger)
         blocked_urls: set[str] = set()
+        captured_degraded_box = _active_render_degraded.get()
         cache_enabled = self.render_config.remote_resource_cache_enabled
         ttl = self.render_config.remote_resource_cache_ttl_sec
         timeout = self.render_config.remote_resource_timeout_sec
@@ -787,10 +789,13 @@ class ImageRenderer:
                     "Using empty stylesheet fallback for render resource: %s",
                     self._sanitize_url_for_log(url),
                 )
-                self._render_degraded = True
+                if captured_degraded_box is not None:
+                    captured_degraded_box[0] = True
                 active_box = _active_render_degraded.get()
                 if active_box is not None:
                     active_box[0] = True
+                if captured_degraded_box is None and active_box is None:
+                    self._render_degraded = True
                 await route.fulfill(
                     status=200,
                     content_type="text/css; charset=utf-8",

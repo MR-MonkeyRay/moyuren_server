@@ -40,7 +40,11 @@ class BrowserManager:
     @property
     def is_ready(self) -> bool:
         """返回托管浏览器是否存在且处于连接状态。"""
-        return self._browser is not None and self._browser.is_connected()
+        return (
+            self._browser is not None
+            and not self._browser_disconnected
+            and self._browser.is_connected()
+        )
 
     def configure(self, logger_instance: logging.Logger, proxy_url: str | None = None) -> None:
         """配置浏览器管理器的 logger 与可选代理。"""
@@ -225,7 +229,14 @@ class BrowserManager:
         try:
             await asyncio.wait_for(page.close(), timeout=_CLOSE_OP_TIMEOUT)
         except TimeoutError as e:
-            self._browser_disconnected = True
+            page_browser = getattr(getattr(page, "context", None), "browser", None)
+            async with self._lock:
+                if (
+                    page_browser is None
+                    or not isinstance(page_browser, Browser)
+                    or self._browser is page_browser
+                ):
+                    self._browser_disconnected = True
             self._logger.warning(
                 "Timed out closing page after %ss; marking browser disconnected: %s",
                 _CLOSE_OP_TIMEOUT,

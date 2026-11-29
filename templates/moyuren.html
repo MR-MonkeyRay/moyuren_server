@@ -706,6 +706,14 @@
             padding: 10px 8px;
             margin-top: 4px;
             border-bottom: none;
+            gap: 8px;
+        }
+        .gold-row .market-name {
+            max-width: none;
+            flex-shrink: 0;
+        }
+        .gold-row .market-right {
+            gap: 8px;
         }
         .gold-badge {
             font-family: var(--font-body);
@@ -1194,7 +1202,8 @@
                     <span class="english-phonetic">{{ daily_english.phonetic }}</span>
                     {% endif %}
                 </div>
-                {% set collins_stars = daily_english.collins | int(default=0) %}
+                {% set raw_collins = '' if (daily_english.collins is boolean or daily_english.collins is none) else (daily_english.collins | string | trim) %}
+                {% set collins_stars = (raw_collins | int(default=0)) if raw_collins.isdigit() else 0 %}
                 {% if collins_stars > 0 or daily_english.oxford or daily_english.tag %}
                 <div class="english-badges">
                     {% if collins_stars > 0 %}
@@ -1238,12 +1247,7 @@
                 </ul>
                 {% if (news_meta and news_meta.updated) or (data_freshness is defined and data_freshness.is_stale) %}
                 <div class="news-footer">
-                    {% if news_meta and news_meta.updated %}
-                    数据更新于 {{ news_meta.updated | format_datetime }}
-                    {% endif %}
-                    {% if data_freshness is defined and data_freshness.is_stale %}
-                    · {{ ('数据日期 ' ~ data_freshness.source_date ~ '（非当日）') if (data_freshness.news_is_stale and data_freshness.source_date) else '部分数据为缓存' }}
-                    {% endif %}
+                    {% if news_meta and news_meta.updated %}数据更新于 {{ news_meta.updated | format_datetime }}{% endif %}{% if data_freshness is defined and data_freshness.is_stale %}{{ ' · ' if (news_meta and news_meta.updated) else '' }}{{ ('数据日期 ' ~ data_freshness.source_date ~ '（非当日）') if (data_freshness.news_is_stale and data_freshness.source_date) else '部分数据为缓存' }}{% endif %}
                 </div>
                 {% endif %}
             </div>
@@ -1385,7 +1389,7 @@
         <!-- 页脚区域 -->
         <div class="footer-wrapper">
             <div class="footer-secondary">
-                <span>{{ github_url | default('MR-MonkeyRay/moyuren_server') }}</span>
+                <span>{{ github_url | default('MR-MonkeyRay/moyuren_server') }}{% if show_news is defined and not show_news and data_freshness is defined and data_freshness.is_stale and ((data_freshness.stale_sources | default([]) | reject('equalto', 'news') | list) or data_freshness.stale_sources is not defined) %} · 部分数据为缓存{% endif %}</span>
                 <span>{{ version | default('v0.1.0') }}</span>
             </div>
         </div>

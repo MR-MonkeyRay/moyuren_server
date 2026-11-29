@@ -82,4 +82,4 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
     CMD python -c "import os,urllib.request; p=os.getenv('MOYUREN_SERVER_PORT') or os.getenv('SERVER_PORT') or '8000'; opener=urllib.request.build_opener(urllib.request.ProxyHandler({})); opener.open(f'http://127.0.0.1:{p}/healthz', timeout=5)" || exit 1
 
 # 使用 tini 作为 PID 1 初始化进程引导启动脚本
-ENTRYPOINT ["/usr/bin/tini", "--", "/app/docker-entrypoint.sh"]
+ENTRYPOINT ["/usr/bin/tini", "-s", "--", "/app/docker-entrypoint.sh"]

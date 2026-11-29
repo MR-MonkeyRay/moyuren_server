@@ -255,57 +255,56 @@ class DailyCache(ABC, Generic[T]):
 
     async def _get_locked(self, force_refresh: bool) -> T | None:
         """在已持有 _get_lock 且绑定业务日期快照的前提下执行缓存读取与刷新。"""
-        if True:
-            # 1. 检查缓存（等待锁的调用方会重新检查）
-            if not force_refresh and await asyncio.to_thread(self.is_cache_valid):
-                cached_data = await asyncio.to_thread(self.load_cache)
-                if cached_data is not None:
-                    self.logger.debug(
-                        "Using valid cache for %s",
-                        self.namespace,
-                    )
-                    self._record_outcome("cache")
-                    return cached_data
+        # 1. 检查缓存（等待锁的调用方会重新检查）
+        if not force_refresh and await asyncio.to_thread(self.is_cache_valid):
+            cached_data = await asyncio.to_thread(self.load_cache)
+            if cached_data is not None:
+                self.logger.debug(
+                    "Using valid cache for %s",
+                    self.namespace,
+                )
+                self._record_outcome("cache")
+                return cached_data
 
-            # 2. 获取新鲜数据
+        # 2. 获取新鲜数据
+        self.logger.info(
+            "Fetching fresh data for %s",
+            self.namespace,
+        )
+        fresh_data: T | None = None
+        try:
+            fresh_data = await self.fetch_fresh()
+        except Exception as e:
+            self.logger.exception(
+                "Exception while fetching fresh data for %s: %s",
+                self.namespace,
+                e,
+            )
+
+        # 3. 保存并返回新数据
+        if fresh_data is not None:
+            await asyncio.to_thread(self.save_cache, fresh_data)
+            self._record_outcome("fresh")
+            return fresh_data
+
+        # 4. 降级策略：返回过期缓存
+        self.logger.warning(
+            "Failed to fetch fresh data for %s, trying stale cache",
+            self.namespace,
+        )
+        stale_data = await asyncio.to_thread(self.load_cache)
+        if stale_data is not None:
             self.logger.info(
-                "Fetching fresh data for %s",
+                "Using stale cache for %s as fallback",
                 self.namespace,
             )
-            fresh_data: T | None = None
-            try:
-                fresh_data = await self.fetch_fresh()
-            except Exception as e:
-                self.logger.exception(
-                    "Exception while fetching fresh data for %s: %s",
-                    self.namespace,
-                    e,
-                )
+            self._record_outcome("stale")
+            return stale_data
 
-            # 3. 保存并返回新数据
-            if fresh_data is not None:
-                await asyncio.to_thread(self.save_cache, fresh_data)
-                self._record_outcome("fresh")
-                return fresh_data
-
-            # 4. 降级策略：返回过期缓存
-            self.logger.warning(
-                "Failed to fetch fresh data for %s, trying stale cache",
-                self.namespace,
-            )
-            stale_data = await asyncio.to_thread(self.load_cache)
-            if stale_data is not None:
-                self.logger.info(
-                    "Using stale cache for %s as fallback",
-                    self.namespace,
-                )
-                self._record_outcome("stale")
-                return stale_data
-
-            # 5. 都失败
-            self.logger.error(
-                "No data available for %s (fresh fetch failed and no cache)",
-                self.namespace,
-            )
-            self._record_outcome("failed")
-            return None
+        # 5. 都失败
+        self.logger.error(
+            "No data available for %s (fresh fetch failed and no cache)",
+            self.namespace,
+        )
+        self._record_outcome("failed")
+        return None

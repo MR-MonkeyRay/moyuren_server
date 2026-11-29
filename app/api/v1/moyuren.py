@@ -738,6 +738,14 @@ async def get_moyuren(
             if isinstance(resolved, JSONResponse):
                 return resolved
             variant_path, variant = resolved
+        elif not _get_filename_for_template(data.images, template):
+            return JSONResponse(
+                content=error_response(
+                    code=ErrorCode.API_TEMPLATE_NOT_FOUND,
+                    message=f"No image found for template: {template or 'default'}",
+                ),
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
 
         identity = (
             f"{variant.format}:{variant.width}:{variant.filename}"

@@ -41,10 +41,56 @@ def _future_make_up_workdays(values: Any, today: date) -> list[str]:
     return sorted(workdays)
 
 
+def _resolve_makeup_holiday_name(
+    today: date,
+    holidays: list[Any],
+    make_up_workday_names: dict[str, str] | None = None,
+) -> str:
+    """解析补班日所属的法定节假日名称（优先精确映射，其次日历库，最后按最近距离匹配）。"""
+    today_str = today.isoformat()
+    if isinstance(make_up_workday_names, dict):
+        mapped = make_up_workday_names.get(today_str)
+        if isinstance(mapped, str) and mapped.strip():
+            return mapped.strip().removesuffix("（补班）")
+
+    try:
+        from tyme4py.solar import SolarDay
+
+        legal = SolarDay.from_ymd(today.year, today.month, today.day).get_legal_holiday()
+        if legal is not None and legal.get_name():
+            return str(legal.get_name()).removesuffix("（补班）")
+    except Exception:  # nosec B110 - 日历扩展范围外安全回退最近假期匹配
+        pass
+
+    best_name: str | None = None
+    best_distance: int | None = None
+    for item in holidays:
+        if not isinstance(item, dict) or not item.get("is_off_day", True):
+            continue
+        raw_name = item.get("name")
+        start_raw = item.get("start_date")
+        if not isinstance(raw_name, str) or not raw_name.strip() or not isinstance(start_raw, str):
+            continue
+        end_raw = item.get("end_date") or start_raw
+        if not isinstance(end_raw, str):
+            continue
+        try:
+            start = date.fromisoformat(start_raw)
+            end = date.fromisoformat(end_raw)
+        except ValueError:
+            continue
+        distance = min(abs((start - today).days), abs((end - today).days))
+        if best_distance is None or distance < best_distance:
+            best_distance = distance
+            best_name = raw_name.strip().removesuffix("（补班）")
+    return best_name or "假期"
+
+
 def refresh_holidays_for_date(
     holidays: Any,
     today: date,
     make_up_workdays: Sequence[str] | None = None,
+    make_up_workday_names: dict[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     """按业务日期动态刷新缓存的节假日列表。
 
@@ -102,13 +148,8 @@ def refresh_holidays_for_date(
         and today_str in make_up_workdays
         and not has_today_workday_entry
     ):
-        nearest_name = next(
-            (
-                str(h["name"]).removesuffix("（补班）")
-                for h in refreshed
-                if h.get("is_off_day", True) and h.get("name")
-            ),
-            "假期",
+        nearest_name = _resolve_makeup_holiday_name(
+            today, holidays, make_up_workday_names
         )
         refreshed.insert(
             0,
@@ -163,6 +204,7 @@ class HolidayService:
         self._proxy_url = proxy_url
         self._http_client = http_client
         self.make_up_workdays: list[str] = []
+        self.make_up_workday_names: dict[str, str] = {}
 
     @asynccontextmanager
     async def _get_client(self) -> AsyncIterator[httpx.AsyncClient]:
@@ -412,6 +454,15 @@ class HolidayService:
         self.make_up_workdays = _future_make_up_workdays(
             [day.get("date") for day in workdays], today
         )
+        future_set = set(self.make_up_workdays)
+        self.make_up_workday_names = {
+            str(day["date"]): str(day["name"])
+            for day in workdays
+            if isinstance(day.get("date"), str)
+            and day["date"] in future_set
+            and isinstance(day.get("name"), str)
+            and day["name"].strip()
+        }
         today_workday = next((d for d in workdays if d.get("date") == today_str), None)
 
         # 按 date 升序排序
@@ -579,12 +630,25 @@ class CachedHolidayService(DailyCache[dict[str, Any]]):
         make_up_workdays = _future_make_up_workdays(
             data.get("make_up_workdays"), today
         )
-        return {
+        raw_names = data.get("make_up_workday_names")
+        workday_names = (
+            {
+                str(k): str(v)
+                for k, v in raw_names.items()
+                if isinstance(k, str) and isinstance(v, str) and k in set(make_up_workdays)
+            }
+            if isinstance(raw_names, dict)
+            else None
+        )
+        result: dict[str, Any] = {
             "holidays": refresh_holidays_for_date(
-                data["holidays"], today, make_up_workdays
+                data["holidays"], today, make_up_workdays, workday_names
             ),
             "make_up_workdays": make_up_workdays,
         }
+        if workday_names:
+            result["make_up_workday_names"] = workday_names
+        return result
 
     def load_cache(self) -> dict[str, Any] | None:
         """读取包含节假日列表与补班日期的日缓存，并按今日业务日期动态刷新倒计时。"""
@@ -600,10 +664,13 @@ class CachedHolidayService(DailyCache[dict[str, Any]]):
             holidays = await self._service.fetch_holidays(target_date=self._active_target_date)
             if holidays is None:
                 return None
-            return {
+            payload: dict[str, Any] = {
                 "holidays": holidays,
                 "make_up_workdays": self._service.make_up_workdays,
             }
+            if self._service.make_up_workday_names:
+                payload["make_up_workday_names"] = dict(self._service.make_up_workday_names)
+            return payload
         except Exception as e:
             self.logger.error("Failed to fetch holidays: %s", safe_exception_for_log(e))
             return None
