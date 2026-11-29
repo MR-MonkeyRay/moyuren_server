@@ -195,3 +195,45 @@ def test_cute_closed_stock_market_uses_neutral_flat_styling() -> None:
     )
     assert 'class="stock-item stock-closed trend-flat"' in html
     assert 'class="stock-item trend-up"' not in html
+
+
+def test_magazine_template_renders_gold_price_and_optional_daily_english() -> None:
+    """moyuren.html 应支持展示黄金价格，并在启用 show_daily_english 时渲染每日英语卡片。"""
+    html = _render(
+        "moyuren.html",
+        show_stock=True,
+        show_daily_english=True,
+        gold_price={
+            "name": "今日金价",
+            "price": "688.50",
+            "recycle_price": "670.00",
+            "unit": "元/克",
+            "change_pct": None,
+            "trend": "flat",
+        },
+        daily_english={
+            "word": "serendipity",
+            "phonetic": "/ˌserənˈdɪpəti/",
+            "translation": "n. 意外发现珍奇事物的本领",
+            "definition": "the occurrence of events by chance in a happy way",
+            "collins": 3,
+            "oxford": False,
+            "tag": ["toefl"],
+        },
+    )
+    assert "今日金价" in html
+    assert "688.50" in html
+    assert "回收 670.00" in html
+    assert "serendipity" in html
+    assert "托福" in html
+
+
+def test_cute_template_renders_optional_news_when_enabled() -> None:
+    """moyuren_cute.html 在启用 show_news 时应渲染新闻速览卡片，默认关闭时不渲染。"""
+    sample_news = [{"num": "01", "text": "第一条摸鱼快讯"}]
+    default_html = _render("moyuren_cute.html", news_list=sample_news)
+    enabled_html = _render("moyuren_cute.html", show_news=True, news_list=sample_news)
+
+    assert "第一条摸鱼快讯" not in default_html
+    assert "📰 今日速览" in enabled_html
+    assert "第一条摸鱼快讯" in enabled_html

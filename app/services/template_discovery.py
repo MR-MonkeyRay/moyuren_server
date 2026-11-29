@@ -197,6 +197,7 @@ class TemplateDiscovery:
         show_kfc = self._parse_bool(meta.get("show-kfc", "true"), "show-kfc")
         show_stock = self._parse_bool(meta.get("show-stock", "true"), "show-stock")
         show_daily_english = self._parse_bool(meta.get("show-daily-english", "true"), "show-daily-english")
+        show_news = self._parse_bool(meta.get("show-news", "true"), "show-news")
 
         return TemplateItemConfig(
             name=name,
@@ -208,4 +209,5 @@ class TemplateDiscovery:
             show_kfc=show_kfc,
             show_stock=show_stock,
             show_daily_english=show_daily_english,
+            show_news=show_news,
         )

@@ -985,6 +985,7 @@ class TemplateItemConfig(BaseModel):
     show_kfc: bool = True
     show_stock: bool = True
     show_daily_english: bool = True
+    show_news: bool = True
 
     @field_validator("name")
     @classmethod

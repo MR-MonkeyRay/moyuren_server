@@ -179,6 +179,8 @@ def test_template_unknown_stale_date_marker(template_name: str, tmp_path: Path) 
     )
     env = renderer._get_jinja_env(str(templates_dir / template_name))
     data = DataComputer().compute({}, now=NOW)
-    data["data_freshness"] = {"is_stale": True, "source_date": None}
+    data["data_freshness"] = {"is_stale": True, "news_is_stale": True, "source_date": None}
 
-    assert "部分数据为缓存" in env.get_template(template_name).render(data)
+    rendered = env.get_template(template_name).render(data)
+    assert "部分数据为缓存" in rendered
+    assert "None" not in rendered

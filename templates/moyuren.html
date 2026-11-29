@@ -7,6 +7,7 @@
     <meta name="moyuren:show-kfc" content="true">
     <meta name="moyuren:show-stock" content="true">
     <meta name="moyuren:show-daily-english" content="false">
+    <meta name="moyuren:show-news" content="true">
     <meta name="moyuren:description" content="杂志风格版摸鱼日历，清晰呈现日期、热点与生活信息。">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>摸鱼日历 {{ date.year_month }} - 杂志风格版</title>
@@ -696,6 +697,82 @@
             display: inline-block;
             font-family: var(--font-body);
         }
+        .gold-row {
+            background: linear-gradient(135deg, rgba(254, 243, 199, 0.45) 0%, rgba(255, 251, 235, 0.75) 100%);
+            border-radius: 8px;
+            padding: 10px 8px;
+            margin-top: 4px;
+            border-bottom: none;
+        }
+        .gold-badge {
+            font-family: var(--font-body);
+            font-size: 12px;
+            font-weight: 600;
+            color: var(--orange-main);
+            background: var(--orange-bg);
+            padding: 2px 8px;
+            border-radius: 6px;
+            white-space: nowrap;
+            font-variant-numeric: tabular-nums;
+        }
+        .english-card {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+        .english-head {
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+        .english-word-group {
+            display: flex;
+            align-items: baseline;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+        .english-word {
+            font-family: var(--font-number);
+            font-size: 22px;
+            font-weight: 800;
+            color: var(--text-dark);
+        }
+        .english-phonetic {
+            font-size: 13px;
+            color: var(--text-grey);
+            background: var(--color-flat-bg);
+            padding: 2px 8px;
+            border-radius: 6px;
+            font-family: 'DejaVu Sans', 'Noto Sans', 'Moyuren Noto Sans SC', var(--font-body);
+        }
+        .english-badges {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 4px;
+        }
+        .english-badge {
+            font-size: 11px;
+            font-weight: 600;
+            padding: 2px 7px;
+            border-radius: 6px;
+            background: var(--accent-blue);
+            color: var(--accent-blue-text);
+        }
+        .english-trans {
+            font-size: 14px;
+            color: var(--text-dark);
+            line-height: 1.5;
+            white-space: pre-line;
+        }
+        .english-def {
+            font-size: 12px;
+            color: var(--text-grey);
+            line-height: 1.45;
+            border-left: 3px solid var(--accent-blue-text);
+            padding-left: 8px;
+        }
         .market-footer {
             margin-top: 12px;
             padding-top: 8px;
@@ -1098,8 +1175,47 @@
         </div>
         {% endif %}
 
+        {% if show_daily_english and daily_english and daily_english.word %}
+        <!-- 可选：每日英语模块 -->
+        <div class="box english-card">
+            <h2>📖 每日英语</h2>
+            <div class="english-head">
+                <div class="english-word-group">
+                    <span class="english-word">{{ daily_english.word }}</span>
+                    {% if daily_english.phonetic %}
+                    <span class="english-phonetic">{{ daily_english.phonetic }}</span>
+                    {% endif %}
+                </div>
+                {% set collins_stars = daily_english.collins | int(default=0) %}
+                {% if collins_stars > 0 or daily_english.oxford or daily_english.tag %}
+                <div class="english-badges">
+                    {% if collins_stars > 0 %}
+                    <span class="english-badge">{% for _ in range([collins_stars, 5]|min) %}★{% endfor %}</span>
+                    {% endif %}
+                    {% if daily_english.oxford %}
+                    <span class="english-badge">牛津3000</span>
+                    {% endif %}
+                    {% if daily_english.tag %}
+                    {% set tag_labels = {"zk": "中考", "gk": "高考", "cet4": "CET-4", "cet6": "CET-6", "ky": "考研", "toefl": "托福", "ielts": "雅思", "gre": "GRE"} %}
+                    {% for tag in daily_english.tag or [] %}
+                    <span class="english-badge">{{ tag_labels.get(tag, tag | upper) }}</span>
+                    {% endfor %}
+                    {% endif %}
+                </div>
+                {% endif %}
+            </div>
+            {% if daily_english.translation %}
+            <div class="english-trans">{{ daily_english.translation }}</div>
+            {% endif %}
+            {% if daily_english.definition %}
+            <div class="english-def">{{ daily_english.definition }}</div>
+            {% endif %}
+        </div>
+        {% endif %}
+
         <!-- 第三排：新闻与假期 -->
         <div class="row-main">
+            {% if show_news is not defined or show_news %}
             <div class="box news-card">
                 <h2>📰 每日 60s 速览</h2>
                 <ul class="news-list" id="news-list">
@@ -1118,14 +1234,15 @@
                     数据更新于 {{ news_meta.updated | format_datetime }}
                     {% endif %}
                     {% if data_freshness is defined and data_freshness.is_stale %}
-                    · {{ ('数据日期 ' ~ data_freshness.source_date ~ '（非当日）') if data_freshness.news_is_stale else '部分数据为缓存' }}
+                    · {{ ('数据日期 ' ~ data_freshness.source_date ~ '（非当日）') if (data_freshness.news_is_stale and data_freshness.source_date) else '部分数据为缓存' }}
                     {% endif %}
                 </div>
                 {% endif %}
             </div>
+            {% endif %}
 
             <!-- 右侧列：大盘指数 + 假期盼头 -->
-            <div class="col-right">
+            <div class="col-right"{% if show_news is defined and not show_news %} style="flex: 1;"{% endif %}>
                 <!-- 大盘指数 -->
                 {% if show_stock %}
                 <div class="box market-card">
@@ -1145,6 +1262,21 @@
                             </div>
                         </li>
                         {% endfor %}
+                        {% if gold_price %}
+                        <li class="market-item gold-row">
+                            <span class="market-name">💰 {{ gold_price.name }}</span>
+                            <div class="market-right">
+                                <span class="market-value">{{ gold_price.price }}</span>
+                                {% if gold_price.change_pct %}
+                                <span class="market-change trend-{{ gold_price.trend }}">{{ gold_price.change_pct }}</span>
+                                {% elif gold_price.recycle_price %}
+                                <span class="gold-badge">回收 {{ gold_price.recycle_price }}</span>
+                                {% else %}
+                                <span class="gold-badge">{{ gold_price.unit }}</span>
+                                {% endif %}
+                            </div>
+                        </li>
+                        {% endif %}
                     </ul>
                     {% if stock_indices.updated %}
                     <div class="market-footer">数据更新于 {{ stock_indices.updated | format_datetime }}</div>
@@ -1161,6 +1293,23 @@
                         <div class="market-closed-desc">抛开K线，享受生活</div>
                         {% endif %}
                     </div>
+                    {% if gold_price %}
+                    <ul class="market-list" role="list" aria-label="黄金价格">
+                        <li class="market-item gold-row">
+                            <span class="market-name">💰 {{ gold_price.name }}</span>
+                            <div class="market-right">
+                                <span class="market-value">{{ gold_price.price }}</span>
+                                {% if gold_price.change_pct %}
+                                <span class="market-change trend-{{ gold_price.trend }}">{{ gold_price.change_pct }}</span>
+                                {% elif gold_price.recycle_price %}
+                                <span class="gold-badge">回收 {{ gold_price.recycle_price }}</span>
+                                {% else %}
+                                <span class="gold-badge">{{ gold_price.unit }}</span>
+                                {% endif %}
+                            </div>
+                        </li>
+                    </ul>
+                    {% endif %}
                     {% endif %}
                 </div>
                 {% endif %}

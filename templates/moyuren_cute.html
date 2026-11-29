@@ -7,6 +7,7 @@
   <meta name="moyuren:show-kfc" content="true">
   <meta name="moyuren:show-stock" content="true">
   <meta name="moyuren:show-daily-english" content="true">
+  <meta name="moyuren:show-news" content="false">
   <meta name="moyuren:description" content="棉花糖波普版摸鱼日历，以明快可爱的卡片展示每日信息。">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>摸鱼日历 {{ date.year_month }} - 棉花糖波普版</title>
@@ -592,6 +593,32 @@
     }
     .kfc-content { font-size: 16px; line-height: 1.5; margin-top: 6px; white-space: pre-line; }
 
+    /* --- 6.2 可选新闻速览卡片 --- */
+    .news-card { display: flex; flex-direction: column; gap: 6px; }
+    .news-list { list-style: none; display: flex; flex-direction: column; gap: 6px; }
+    .news-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      font-size: 14px;
+      line-height: 1.45;
+      padding-bottom: 5px;
+      border-bottom: 1.5px dashed color-mix(in srgb, var(--line-coffee) 20%, transparent);
+    }
+    .news-item:last-child { border-bottom: none; padding-bottom: 0; }
+    .news-num {
+      font-size: 12px;
+      font-weight: 900;
+      padding: 1px 6px;
+      border-radius: 6px;
+      background: var(--m-peach);
+      border: 1.5px solid var(--line-coffee);
+      flex-shrink: 0;
+      font-variant-numeric: tabular-nums;
+    }
+    .news-text { flex: 1; word-break: break-word; }
+    .news-updated { text-align: right; font-size: 12px; opacity: 0.8; margin-top: 4px; }
+
     /* --- 6.5 每日英语卡片 --- */
     .english-card {
       display: flex;
@@ -1067,13 +1094,31 @@
     </section>
     {% endif %}
 
+    <!-- 6.5 可选新闻速览 -->
+    {% if show_news is defined and show_news and news_list %}
+    <section class="news-card card">
+      <div class="card-title font-cute">📰 今日速览</div>
+      <ul class="news-list">
+        {% for item in news_list %}
+        <li class="news-item">
+          <span class="news-num font-cute">{{ item.num }}</span>
+          <span class="news-text">{{ item.text }}</span>
+        </li>
+        {% endfor %}
+      </ul>
+      {% if news_meta and news_meta.updated %}
+      <div class="news-updated">更新于 {{ news_meta.updated | format_datetime }}</div>
+      {% endif %}
+    </section>
+    {% endif %}
+
     <!-- 7. 页脚 -->
     <footer class="footer">
       {% if is_fallback_mode %}
       <span class="fallback-badge">Fallback Mode</span>
       {% endif %}
       {% if data_freshness is defined and data_freshness.is_stale %}
-      <span>{{ ('数据日期 ' ~ data_freshness.source_date ~ '（非当日）') if data_freshness.news_is_stale else '部分数据为缓存' }}</span>
+      <span>{{ ('数据日期 ' ~ data_freshness.source_date ~ '（非当日）') if (data_freshness.news_is_stale and data_freshness.source_date) else '部分数据为缓存' }}</span>
       <span>·</span>
       {% endif %}
       <span>{{ github_url | default('MR-MonkeyRay/moyuren_server') }}</span>

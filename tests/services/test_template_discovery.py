@@ -158,9 +158,11 @@ class TestTemplateDiscovery:
         assert items["moyuren"].show_kfc is True
         assert items["moyuren"].show_stock is True
         assert items["moyuren"].show_daily_english is False
+        assert items["moyuren"].show_news is True
         assert items["moyuren_cute"].show_kfc is True
         assert items["moyuren_cute"].show_stock is True
         assert items["moyuren_cute"].show_daily_english is True
+        assert items["moyuren_cute"].show_news is False
         assert items["moyuren"].description == "杂志风格版摸鱼日历，清晰呈现日期、热点与生活信息。"
         assert items["moyuren_cute"].description == "棉花糖波普版摸鱼日历，以明快可爱的卡片展示每日信息。"
 

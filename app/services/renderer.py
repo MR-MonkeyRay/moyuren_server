@@ -396,6 +396,7 @@ class ImageRenderer:
                 "show_kfc": template_item.show_kfc,
                 "show_stock": template_item.show_stock,
                 "show_daily_english": template_item.show_daily_english,
+                "show_news": template_item.show_news,
             }
             return template.render(**render_context)
         except TemplateError as e:
