@@ -28,3 +28,24 @@ def test_extract_template_non_ascii_characters(tmp_path: Path) -> None:
     characters = extract_template_non_ascii_characters(tmp_path)
 
     assert characters == set("摸鱼日历·é温度°→晴")
+
+
+def test_base_characters_cover_ipa_phonetics_and_stress_marks() -> None:
+    """基础字符集必须覆盖 ECDICT 英语音标符号（如 /ˈbæləns/、/ˌɪntəˈnæʃnəl/、/θɪŋk/）。"""
+    from scripts.build_fonts import base_characters
+
+    base = base_characters()
+    for ipa_sample in ("ˈbæləns", "ˌɪntəˈnæʃnəl", "θɪŋk", "ʒʊə", "ɑːɔːɜːʌ"):
+        assert set(ipa_sample).issubset(base)
+
+
+def test_build_charsets_covers_post_gb2312_hanzi_and_slims_title_cjk() -> None:
+    """full_cjk 应覆盖 GB2312 之外的现代通用汉字，title_cjk 应精简于 level_1_cjk。"""
+    from scripts.build_fonts import PROJECT_ROOT, build_charsets, gbk_hanzi_characters
+
+    gbk = gbk_hanzi_characters()
+    assert len(gbk) == 20902
+    charsets = build_charsets(PROJECT_ROOT)
+    assert set("镕喆淼囧啰煊琪瑶宸梓萱").issubset(charsets["full_cjk"])
+    assert set("摸鱼日历立春冬至今日休市").issubset(charsets["title_cjk"])
+    assert charsets["title_cjk"] < charsets["level_1_cjk"] < charsets["full_cjk"]

@@ -46,7 +46,8 @@ RUN set -eux; \
         gosu \
         procps \
         tzdata \
-        fonts-dejavu-core; \
+        fonts-dejavu-core \
+        fonts-noto-color-emoji; \
     ln -sf /usr/share/zoneinfo/Asia/Shanghai /etc/localtime; \
     echo "Asia/Shanghai" > /etc/timezone; \
     rm -rf /var/lib/apt/lists/*

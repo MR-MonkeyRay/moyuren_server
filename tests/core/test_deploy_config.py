@@ -36,3 +36,4 @@ def test_dockerfile_uses_tini_and_stdout_logging_default() -> None:
     assert 'MOYUREN_LOGGING_FILE=""' in dockerfile_text
     assert 'ENTRYPOINT ["/usr/bin/tini", "--", "/app/docker-entrypoint.sh"]' in dockerfile_text
     assert "ProxyHandler({})" in dockerfile_text
+    assert "fonts-noto-color-emoji" in dockerfile_text
