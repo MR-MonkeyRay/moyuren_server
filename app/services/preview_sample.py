@@ -95,13 +95,33 @@ def sample_raw_data(now: datetime) -> dict[str, Any]:
     }
 
 
+def _daily_cache_matches_date(service: Any, target_date_iso: str) -> bool:
+    """检查真实 DailyCache 磁盘缓存的记录日期是否与预览目标日期一致。"""
+    if not isinstance(service, DailyCache):
+        return True
+    try:
+        import json
+
+        cache_file = service._get_cache_file()
+        if not cache_file.is_file():
+            return False
+        raw = json.loads(cache_file.read_text(encoding="utf-8"))
+        return isinstance(raw, dict) and raw.get("date") == target_date_iso
+    except (OSError, UnicodeError, ValueError, TypeError):
+        return True
+
+
 def _load_cache(
     service: DailyCache[Any] | None,
     source_name: str,
     logger: logging.Logger,
+    *,
+    require_date_iso: str | None = None,
 ) -> Any:
     """读取单个日级缓存，不调用可能联网的 ``get`` 方法。"""
     if service is None:
+        return None
+    if require_date_iso is not None and not _daily_cache_matches_date(service, require_date_iso):
         return None
     try:
         return service.load_cache()
@@ -121,14 +141,26 @@ def cached_raw_data(
     不更新缓存文件，也不读取股票服务的进程内缓存。
     """
     result = sample_raw_data(now)
+    target_date_iso = now.date().isoformat()
 
-    cached_news = _load_cache(services.data_fetcher, "news", logger)
+    cached_news = _load_cache(
+        services.data_fetcher, "news", logger, require_date_iso=target_date_iso
+    )
     if isinstance(cached_news, dict):
         for key, value in cached_news.items():
             if isinstance(key, str) and isinstance(value, dict):
                 result[key] = value
 
-    cached_holidays = _load_cache(services.holiday_service, "holidays", logger)
+    if services.holiday_service is not None and hasattr(
+        services.holiday_service, "load_cache_for_date"
+    ):
+        try:
+            cached_holidays = services.holiday_service.load_cache_for_date(now.date())
+        except (OSError, UnicodeError, ValueError, TypeError) as exc:
+            logger.warning("Failed to load preview cache for holidays: %s", exc)
+            cached_holidays = None
+    else:
+        cached_holidays = _load_cache(services.holiday_service, "holidays", logger)
     if isinstance(cached_holidays, dict):
         holidays = cached_holidays.get("holidays")
         make_up_workdays = cached_holidays.get("make_up_workdays")

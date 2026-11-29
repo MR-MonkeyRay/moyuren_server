@@ -11,6 +11,7 @@ import os
 import re
 import tempfile
 import time
+import contextvars
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -45,6 +46,9 @@ _CONTENT_NEGOTIATION_HEADERS = ("user-agent", "accept")
 _LOCAL_FONT_HOST = "fonts.moyuren.invalid"
 _LOCAL_FONT_PATH = re.compile(r"/[A-Za-z0-9._-]+\.(woff2|css)")
 _PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+_active_render_degraded: contextvars.ContextVar[list[bool] | None] = contextvars.ContextVar(
+    "active_render_degraded", default=None
+)
 
 
 def _encode_png_to_jpeg(png_bytes: bytes, quality: int) -> bytes:
@@ -252,6 +256,11 @@ class ImageRenderer:
             )
         self.resource_cache_dir.mkdir(parents=True, exist_ok=True)
 
+    def clear_local_font_cache(self) -> None:
+        """清空本地子集字体的内存缓存并刷新可用状态，供字体包热替换后调用。"""
+        self._local_font_cache.clear()
+        self._local_fonts_available = (self.local_fonts_dir / "fonts.css").is_file()
+
     def _get_jinja_env(self, template_path: str) -> Environment:
         """获取或创建模板目录对应的 Jinja2 环境。"""
         template_dir = str(Path(template_path).parent)
@@ -300,7 +309,12 @@ class ImageRenderer:
 
         self.images_dir.mkdir(parents=True, exist_ok=True)
         self.resource_cache_dir.mkdir(parents=True, exist_ok=True)
-        image_bytes = await self._render_image_bytes(data, template_item)
+        degraded_box = [False]
+        token = _active_render_degraded.set(degraded_box)
+        try:
+            image_bytes = await self._render_image_bytes(data, template_item)
+        finally:
+            _active_render_degraded.reset(token)
 
         # 第 3 步：原子写入文件
         filename = self._generate_filename(template_item.name, now=now)
@@ -312,7 +326,7 @@ class ImageRenderer:
             len(image_bytes),
             time.monotonic() - render_start,
         )
-        if self._render_degraded:
+        if degraded_box[0]:
             self.logger.warning("Render completed with degraded stylesheet(s)")
         return filename
 
@@ -331,16 +345,21 @@ class ImageRenderer:
             template_item.viewport.width,
             template_item.viewport.height,
         )
-        image_bytes = await self._render_image_bytes(
-            data, template_item, persist_resource_cache=False
-        )
+        degraded_box = [False]
+        token = _active_render_degraded.set(degraded_box)
+        try:
+            image_bytes = await self._render_image_bytes(
+                data, template_item, persist_resource_cache=False
+            )
+        finally:
+            _active_render_degraded.reset(token)
         self.logger.info(
             "Successfully rendered template preview '%s' (%s bytes, %.1fs)",
             template_item.name,
             len(image_bytes),
             time.monotonic() - render_start,
         )
-        if self._render_degraded:
+        if degraded_box[0]:
             self.logger.warning("Template preview completed with degraded stylesheet(s)")
         return image_bytes
 
@@ -352,6 +371,9 @@ class ImageRenderer:
         persist_resource_cache: bool = True,
     ) -> bytes:
         """通过共享的 Playwright 截图流程渲染模板数据。"""
+        degraded_box = _active_render_degraded.get()
+        if degraded_box is not None:
+            degraded_box[0] = False
         self._render_degraded = False
         html_content = self._render_template(data, template_item)
         self.logger.info(
@@ -884,6 +906,9 @@ class ImageRenderer:
                     self._sanitize_url_for_log(url),
                 )
                 self._render_degraded = True
+                active_box = _active_render_degraded.get()
+                if active_box is not None:
+                    active_box[0] = True
                 await route.fulfill(
                     status=200,
                     content_type="text/css; charset=utf-8",

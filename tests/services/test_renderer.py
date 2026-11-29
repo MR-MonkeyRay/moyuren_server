@@ -1623,3 +1623,65 @@ class TestImageRenderer:
             assert encoded.format == "JPEG"
             assert encoded.size == (64, 48)
             assert JpegImagePlugin.get_sampling(encoded) == 0
+
+    @pytest.mark.asyncio
+    async def test_concurrent_renders_isolate_degraded_flag_and_font_cache_invalidation(
+        self,
+        templates_config: TemplatesConfig,
+        render_config: TemplateRenderConfig,
+        tmp_path: Path,
+        logger,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """并发渲染时样式降级标志按任务隔离不串扰，且 clear_local_font_cache 可刷新本地字体内存缓存。"""
+        from app.services.renderer import _active_render_degraded
+
+        fonts_dir = tmp_path / "fonts"
+        fonts_dir.mkdir()
+        css_file = fonts_dir / "fonts.css"
+        css_file.write_bytes(b"v1")
+        cfg = render_config.model_copy(update={"local_fonts_dir": str(fonts_dir)})
+        renderer = ImageRenderer(
+            templates_config=templates_config,
+            images_dir=str(tmp_path / "images"),
+            render_config=cfg,
+            logger=logger,
+        )
+
+        route_v1 = AsyncMock()
+        route_v1.request = MagicMock(url="https://fonts.moyuren.invalid/fonts.css", method="GET")
+        await renderer._serve_local_font(route_v1)
+        assert route_v1.fulfill.await_args.kwargs["body"] == b"v1"
+        css_file.write_bytes(b"v2")
+        renderer.clear_local_font_cache()
+        route_v2 = AsyncMock()
+        route_v2.request = MagicMock(url="https://fonts.moyuren.invalid/fonts.css", method="GET")
+        await renderer._serve_local_font(route_v2)
+        assert route_v2.fulfill.await_args.kwargs["body"] == b"v2"
+
+        barrier = asyncio.Event()
+
+        async def fake_generate_screenshot(
+            html_content: str, *args: object, **kwargs: object
+        ) -> bytes:
+            box = _active_render_degraded.get()
+            assert box is not None
+            if "DEGRADED" in html_content:
+                box[0] = True
+                await barrier.wait()
+            else:
+                barrier.set()
+            return b"jpeg"
+
+        with patch.object(renderer, "_generate_screenshot", side_effect=fake_generate_screenshot):
+            with caplog.at_level(logging.WARNING):
+                await asyncio.gather(
+                    renderer.render_bytes({"title": "DEGRADED"}, "test"),
+                    renderer.render_bytes({"title": "CLEAN"}, "test"),
+                )
+        warnings = [
+            rec.message
+            for rec in caplog.records
+            if "Template preview completed with degraded stylesheet(s)" in rec.message
+        ]
+        assert len(warnings) == 1

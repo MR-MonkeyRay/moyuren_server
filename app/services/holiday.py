@@ -570,12 +570,12 @@ class CachedHolidayService(DailyCache[dict[str, Any]]):
             http_client=http_client,
         )
 
-    def load_cache(self) -> dict[str, Any] | None:
-        """读取包含节假日列表与补班日期的日缓存，并按今日业务日期动态刷新倒计时。"""
+    def load_cache_for_date(self, target_date: date | None = None) -> dict[str, Any] | None:
+        """读取节假日日级缓存，并按指定业务日期无副作用地动态刷新倒计时与补班。"""
         data = super().load_cache()
         if not isinstance(data, dict) or not isinstance(data.get("holidays"), list):
             return None
-        today = self._active_target_date or self._service._get_today()
+        today = target_date or self._active_target_date or self._service._get_today()
         make_up_workdays = _future_make_up_workdays(
             data.get("make_up_workdays"), today
         )
@@ -585,6 +585,10 @@ class CachedHolidayService(DailyCache[dict[str, Any]]):
             ),
             "make_up_workdays": make_up_workdays,
         }
+
+    def load_cache(self) -> dict[str, Any] | None:
+        """读取包含节假日列表与补班日期的日缓存，并按今日业务日期动态刷新倒计时。"""
+        return self.load_cache_for_date(self._active_target_date)
 
     async def fetch_fresh(self) -> dict[str, Any] | None:
         """从网络获取新鲜数据。

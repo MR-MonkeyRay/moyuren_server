@@ -131,3 +131,65 @@ def test_samples_compute_and_render_both_bundled_templates(tmp_path: Path) -> No
     for item in items:
         assert "今天也要好好吃饭" in renderer._render_template(context, item)
     assert not renderer.images_dir.exists()
+
+
+def test_cached_raw_data_skips_mismatched_date_news_and_refreshes_holidays_for_target_date(
+    mock_services: AppServices,
+    tmp_path: Path,
+) -> None:
+    """当预览指定历史/其他日期时，不应把今日磁盘新闻缓存覆盖进去，且节假日按预览日期重算。"""
+    import json
+    from app.services.daily_cache import DailyCache
+    from app.services.holiday import CachedHolidayService
+
+    class DummyNewsCache(DailyCache[dict[str, Any]]):
+        async def fetch_fresh(self) -> dict[str, Any] | None:
+            return None
+
+    log = logging.getLogger("test.preview.date")
+    news_cache = DummyNewsCache("news", tmp_path, log)
+    (tmp_path / "news.json").write_text(
+        json.dumps(
+            {
+                "date": "2026-10-29",
+                "data": {"news": {"data": {"date": "2026-10-29", "news": ["十月新闻"]}}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    holiday_cache = CachedHolidayService(
+        logger=log,
+        cache_dir=tmp_path,
+        raw_cache_dir=tmp_path / "holidays",
+    )
+    (tmp_path / "holidays.json").write_text(
+        json.dumps(
+            {
+                "date": "2026-02-01",
+                "data": {
+                    "holidays": [
+                        {
+                            "name": "春节",
+                            "start_date": "2026-02-17",
+                            "end_date": "2026-02-23",
+                            "duration": 7,
+                            "days_left": 16,
+                            "is_off_day": True,
+                        }
+                    ],
+                    "make_up_workdays": ["2026-02-14"],
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    mock_services.data_fetcher = cast(Any, news_cache)
+    mock_services.holiday_service = holiday_cache
+
+    target_now = datetime(2026, 2, 14, 9, tzinfo=ZoneInfo("Asia/Shanghai"))
+    raw = cached_raw_data(mock_services, target_now, log)
+
+    assert raw["news"]["data"]["date"] == "2026-02-14"
+    by_start = {item["start_date"]: item for item in raw["holidays"]}
+    assert by_start["2026-02-17"]["days_left"] == 3
+    assert by_start["2026-02-14"]["is_off_day"] is False
