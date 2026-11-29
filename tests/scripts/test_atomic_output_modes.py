@@ -39,3 +39,15 @@ def test_static_image_copy_uses_configured_output_mode(
 
     assert target.read_bytes() == b"jpeg payload"
     assert stat.S_IMODE(target.stat().st_mode) == 0o644
+
+
+def test_publish_write_atomic_supports_canonical_path_first_signature(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """验证 publish_static.write_atomic 支持标准 (target_path, content) 签名。"""
+    monkeypatch.setattr(fileutil, "_OUTPUT_MODE", 0o644)
+    target = tmp_path / "canonical" / "data.json"
+
+    write_atomic(target, '{"ok":true}')
+
+    assert target.read_text(encoding="utf-8") == '{"ok":true}'

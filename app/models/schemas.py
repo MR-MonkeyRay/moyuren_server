@@ -163,6 +163,8 @@ class DailyDataFile(BaseModel):
             ) as tmp_file:
                 tmp_path = Path(tmp_file.name)
                 tmp_file.write(self.dump_json())
+                tmp_file.flush()
+                os.fsync(tmp_file.fileno())
             set_output_permissions(tmp_path)
             os.replace(tmp_path, path)
         except Exception as exc:
@@ -276,6 +278,18 @@ class GoldPriceSchema(BaseModel):
     unit: str = Field("元/克", description="价格单位")
 
 
+class DailyEnglishSchema(BaseModel):
+    """每日英语单词数据模型。"""
+
+    word: str = Field(..., description="英文单词")
+    phonetic: str | None = Field(None, description="音标")
+    translation: str = Field("", description="中文释义")
+    definition: str | None = Field(None, description="英文释义")
+    collins: int | None = Field(None, description="柯林斯星级（1-5）")
+    oxford: bool = Field(False, description="是否属于牛津核心 3000 词")
+    tag: list[str] = Field(default_factory=list, description="考试标签列表")
+
+
 class MoyurenDetailResponse(BaseModel):
     """摸鱼详情 API 的响应模型。"""
 
@@ -300,6 +314,7 @@ class MoyurenDetailResponse(BaseModel):
     kfc_content_full: KfcContentSchema | None = Field(None, description="完整 KFC 内容对象")
     stock_indices: StockIndicesSchema | None = Field(None, description="股票市场指数数据")
     gold_price: GoldPriceSchema | None = Field(None, description="金价数据")
+    daily_english: DailyEnglishSchema | None = Field(None, description="每日英语单词数据")
     is_stale: bool = Field(False, description="渲染数据是否过期")
     source_date: str | None = Field(None, description="来源数据日期，格式为 YYYY-MM-DD")
 

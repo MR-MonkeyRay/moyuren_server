@@ -151,6 +151,7 @@ def _build_detail_response(
         "kfc_content_full": stored.get("kfc_content_full"),
         "stock_indices": stored.get("stock_indices"),
         "gold_price": stored.get("gold_price"),
+        "daily_english": stored.get("daily_english"),
         "is_stale": bool(stored.get("is_stale")),
         "source_date": stored.get("source_date"),
     }

@@ -288,3 +288,82 @@ class TestNewsMetaSchema:
         assert meta.date is None
         assert meta.updated is None
         assert meta.updated_at is None
+
+
+class TestBuildDailyDataPayloadAndDetailResponse:
+    """验证统一 DailyDataFile 组装器与 detail 接口字段完整性。"""
+
+    def test_build_daily_data_payload_preserves_gold_and_daily_english(self) -> None:
+        from app.api.v1.moyuren import _build_detail_response
+        from app.services.generator import build_daily_data_payload
+
+        template_data = {
+            "date": {
+                "year_month": "2026.02",
+                "day": "5",
+                "week_cn": "星期四",
+                "week_en": "Thu",
+                "lunar_year": "乙巳年",
+                "lunar_date": "正月初八",
+                "zodiac": "蛇",
+                "constellation": "水瓶座",
+                "moon_phase": "上弦月",
+                "is_holiday": False,
+            },
+            "weekend": {"days_left": 1, "is_weekend": False},
+            "solar_term": {
+                "name": "立春",
+                "name_en": "Beginning of Spring",
+                "days_left": 0,
+                "date": "2026-02-04",
+                "is_today": False,
+            },
+            "guide": {"yi": ["摸鱼"], "ji": ["加班"]},
+            "holidays": [],
+            "work_countdowns": [],
+            "daily_english": {
+                "word": "balance",
+                "phonetic": "ˈbæləns",
+                "translation": "n. 平衡；余额",
+                "definition": "state of equilibrium",
+                "collins": 5,
+                "oxford": True,
+                "tag": ["cet4", "cet6"],
+            },
+        }
+        raw_data = {
+            "gold_price": {
+                "today_price": 688.5,
+                "sell_price": 670.0,
+                "unit": "元/克",
+            }
+        }
+
+        payload = build_daily_data_payload(
+            date_str="2026-02-05",
+            updated="2026/02/05 10:00:00",
+            updated_at=1770260000,
+            is_crazy_thursday=True,
+            images={"moyuren": "moyuren_20260205_100000.jpg"},
+            image_variants={},
+            template_data=template_data,
+            raw_data=raw_data,
+        )
+        data_file = DailyDataFile.model_validate(payload)
+        assert isinstance(data_file.gold_price, dict)
+        assert data_file.gold_price["today_price"] == 688.5
+        assert isinstance(data_file.daily_english, dict)
+        assert data_file.daily_english["word"] == "balance"
+
+        from app.models.schemas import MoyurenDetailResponse
+
+        detail = MoyurenDetailResponse.model_validate(
+            _build_detail_response(data_file, "https://example.com", "moyuren")
+        )
+        assert detail.gold_price is not None
+        assert detail.gold_price.today_price == 688.5
+        assert detail.gold_price.sell_price == 670.0
+        assert detail.daily_english is not None
+        assert detail.daily_english.word == "balance"
+        assert detail.daily_english.oxford is True
+        assert detail.daily_english.tag == ["cet4", "cet6"]

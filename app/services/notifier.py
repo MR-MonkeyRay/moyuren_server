@@ -122,6 +122,8 @@ class WebhookNotifier:
             ) as handle:
                 tmp_path = Path(handle.name)
                 json.dump(self._state, handle, ensure_ascii=False)
+                handle.flush()
+                os.fsync(handle.fileno())
             set_output_permissions(tmp_path)
             os.replace(tmp_path, self._state_file)
             self._state_mtime_ns = self._get_state_mtime_ns()

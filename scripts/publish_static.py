@@ -35,6 +35,7 @@ from app.services.calendar import get_display_timezone, init_timezones, now_busi
 from app.services.compute import DataComputer
 from app.services.fetcher import DataFetcher
 from app.services.fun_content import FunContentService
+from app.services.generator import build_daily_data_payload
 from app.services.gold_price import GoldPriceService
 from app.services.holiday import HolidayService
 from app.services.kfc import KfcService
@@ -151,7 +152,7 @@ def _build_timestamp_fields(now: datetime) -> dict[str, str | int | bool]:
     }
 
 
-def parse_args():
+def parse_args() -> argparse.Namespace:
     """解析命令行参数。"""
     parser = argparse.ArgumentParser(
         description="生成摸鱼日历静态产物"
@@ -171,10 +172,22 @@ def parse_args():
     return parser.parse_args()
 
 
-def write_atomic(content: str, target_path: Path) -> None:
-    """将内容原子写入文件。"""
+def _write_artifact(target_path: Path, content: str) -> None:
+    """创建父目录并将文本产物按标准 (path, content) 签名原子落盘。"""
     target_path.parent.mkdir(parents=True, exist_ok=True)
     write_output_atomic(target_path, content)
+
+
+def write_atomic(first: Path | str, second: str | Path) -> None:
+    """兼容标准 ``(target_path, content)`` 与历史 ``(content, target_path)`` 调用签名。"""
+    if isinstance(first, Path):
+        if not isinstance(second, str):
+            raise TypeError("content must be str when first argument is Path")
+        _write_artifact(first, second)
+    elif isinstance(second, Path):
+        _write_artifact(second, first)
+    else:
+        raise TypeError("Expected (Path, str) or (str, Path)")
 
 
 def copy_atomic(src_path: Path, target_path: Path) -> None:
@@ -375,13 +388,15 @@ async def main() -> None:
 
         # 初始化服务
         news_source = config.get_source(NewsSource)
-        data_fetcher = DataFetcher(
-            source=news_source,
-            logger=logger,
-            proxy_url=config.network.proxy_url,
-            ghproxy_urls=config.network.ghproxy_urls,
-            instances=config.instances,
-        )
+        data_fetcher: DataFetcher | None = None
+        if news_source:
+            data_fetcher = DataFetcher(
+                source=news_source,
+                logger=logger,
+                proxy_url=config.network.proxy_url,
+                ghproxy_urls=config.network.ghproxy_urls,
+                instances=config.instances,
+            )
         holiday_cache_dir = cache_dir / "holidays"
         holiday_source = config.get_source(HolidaySource)
         holiday_service: HolidayService | None = None
@@ -394,9 +409,11 @@ async def main() -> None:
                 proxy_url=config.network.proxy_url,
             )
         fun_content_source = config.get_source(FunContentSource)
-        fun_content_service = FunContentService(
-            fun_content_source, proxy_url=config.network.proxy_url, instances=config.instances
-        )
+        fun_content_service: FunContentService | None = None
+        if fun_content_source:
+            fun_content_service = FunContentService(
+                fun_content_source, proxy_url=config.network.proxy_url, instances=config.instances
+            )
 
         # 有配置时初始化 KFC 服务
         kfc_service = None
@@ -461,7 +478,7 @@ async def main() -> None:
 
         try:
             # 1. 获取新闻
-            raw_data = {"news": await data_fetcher.fetch()}
+            raw_data: dict[str, Any] = {"news": await data_fetcher.fetch() if data_fetcher else None}
 
             # 1.1 获取节假日数据
             raw_data["holidays"] = []
@@ -482,19 +499,20 @@ async def main() -> None:
                     )
 
             # 1.2 获取趣味内容
-            try:
-                fun_content = await fun_content_service.fetch_content(business_date)
-                raw_data["fun_content"] = fun_content
-                if fun_content is None:
-                    logger.warning("Failed to fetch fun content, using default")
-                else:
-                    logger.info("Fetched fun content: %s", fun_content.get("title"))
-            except Exception as e:
-                logger.warning(
-                    "Failed to fetch fun content, using default: %s",
-                    safe_exception_for_log(e, config.network.proxy_url),
-                )
-                raw_data["fun_content"] = None
+            raw_data["fun_content"] = None
+            if fun_content_service:
+                try:
+                    fun_content = await fun_content_service.fetch_content(business_date)
+                    raw_data["fun_content"] = fun_content
+                    if fun_content is None:
+                        logger.warning("Failed to fetch fun content, using default")
+                    else:
+                        logger.info("Fetched fun content: %s", fun_content.get("title"))
+                except Exception as e:
+                    logger.warning(
+                        "Failed to fetch fun content, using default: %s",
+                        safe_exception_for_log(e, config.network.proxy_url),
+                    )
 
             # 1.3 获取 KFC 疯狂星期四文案（仅周四）
             raw_data["kfc_copy"] = None
@@ -577,72 +595,19 @@ async def main() -> None:
             )
             sys.exit(10)
 
-        # 4. 构建数据字典
+        # 4. 构建数据字典（复用统一组装器，补齐 gold_price 与 daily_english）
         timestamp_fields = _build_timestamp_fields(now)
-        today_str = business_date.isoformat()
-
-        # 从 template_data 提取数据
-        date_info = template_data.get("date", {})
-        fun_content_raw = template_data.get("history", {})
-        kfc_content_raw = template_data.get("kfc_content")
-
-        # 构建 fun_content
-        stored_fun_content: dict[str, str] | None = None
-        if fun_content_raw:
-            title = fun_content_raw.get("title", "")
-            content_type = fun_content_raw.get("type")
-            if not isinstance(content_type, str) or not content_type:
-                content_type = "unknown"
-                if "冷笑话" in title:
-                    content_type = "dad_joke"
-                elif "一言" in title:
-                    content_type = "hitokoto"
-                elif "段子" in title:
-                    content_type = "duanzi"
-                elif "摸鱼" in title:
-                    content_type = "moyu_quote"
-
-            stored_fun_content = {
-                "type": content_type,
-                "title": title,
-                "text": fun_content_raw.get("content", ""),
-            }
-
-        # 构建 KFC 文案
-        kfc_content = None
-        if kfc_content_raw and isinstance(kfc_content_raw, dict):
-            kfc_content = kfc_content_raw.get("content")
-
-        data_payload: dict[str, Any] = {
-            **timestamp_fields,
-            "images": {"moyuren": "moyuren.jpg"},
-            "image_variants": {"moyuren": _published_variant_metadata(src_image)},
-            "weekday": date_info.get("week_cn", ""),
-            "lunar_date": date_info.get("lunar_date", ""),
-            "fun_content": stored_fun_content,
-            "kfc_content": kfc_content,
-            # 完整渲染数据字段
-            "date_info": template_data.get("date"),
-            "weekend": template_data.get("weekend"),
-            "solar_term": template_data.get("solar_term"),
-            "guide": template_data.get("guide"),
-            "news_list": [
-                item.get("text", "")
-                for item in template_data.get("news_list", [])
-                if isinstance(item, dict)
-            ],
-            "news_meta": template_data.get("news_meta"),
-            "holidays": [
-                {k: v for k, v in h.items() if k != "color"}
-                for h in template_data.get("holidays", [])
-                if isinstance(h, dict)
-            ],
-            "kfc_content_full": template_data.get("kfc_content"),
-            "stock_indices": raw_data.get("stock_indices"),
-            "is_stale": template_data.get("data_freshness", {}).get("is_stale", False),
-            "source_date": template_data.get("data_freshness", {}).get("source_date"),
-            "stale_sources": template_data.get("data_freshness", {}).get("stale_sources", []),
-        }
+        today_str = str(timestamp_fields["date"])
+        data_payload = build_daily_data_payload(
+            date_str=today_str,
+            updated=str(timestamp_fields["updated"]),
+            updated_at=int(timestamp_fields["updated_at"]),
+            is_crazy_thursday=bool(timestamp_fields["is_crazy_thursday"]),
+            images={"moyuren": "moyuren.jpg"},
+            image_variants={"moyuren": _published_variant_metadata(src_image)},
+            template_data=template_data,
+            raw_data=raw_data,
+        )
         data_file = DailyDataFile.model_validate(data_payload)
         data = data_file.model_dump(mode="json")
 
@@ -652,8 +617,8 @@ async def main() -> None:
             date_dir.mkdir(parents=True, exist_ok=True)
 
             # JSON 产物
-            write_atomic(data_file.dump_json(), date_dir / "data.json")
-            write_atomic(_latest_manifest(data_file).dump_json(), output_dir / "latest.json")
+            _write_artifact(date_dir / "data.json", data_file.dump_json())
+            _write_artifact(output_dir / "latest.json", _latest_manifest(data_file).dump_json())
             logger.info(
                 "JSON artifacts written: %s, %s", date_dir / "data.json", output_dir / "latest.json"
             )
@@ -675,8 +640,8 @@ async def main() -> None:
             dated_image_path = f"{today_str}/moyuren.jpg"
             dated_txt_content = generate_txt(data, base_url, dated_image_path)
             latest_txt_content = generate_txt(data, base_url)
-            write_atomic(dated_txt_content, date_dir / "data.txt")
-            write_atomic(latest_txt_content, output_dir / "latest.txt")
+            _write_artifact(date_dir / "data.txt", dated_txt_content)
+            _write_artifact(output_dir / "latest.txt", latest_txt_content)
             logger.info(
                 "TXT artifacts written: %s, %s", date_dir / "data.txt", output_dir / "latest.txt"
             )
@@ -684,8 +649,8 @@ async def main() -> None:
             # Markdown 产物
             dated_md_content = generate_md(data, base_url, dated_image_path)
             latest_md_content = generate_md(data, base_url)
-            write_atomic(dated_md_content, date_dir / "data.md")
-            write_atomic(latest_md_content, output_dir / "latest.md")
+            _write_artifact(date_dir / "data.md", dated_md_content)
+            _write_artifact(output_dir / "latest.md", latest_md_content)
             logger.info(
                 "Markdown artifacts written: %s, %s", date_dir / "data.md", output_dir / "latest.md"
             )

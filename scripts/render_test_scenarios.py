@@ -4,9 +4,11 @@
 import argparse
 import asyncio
 import copy
+import logging
 import sys
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 # 将项目根目录加入 sys.path
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -44,7 +46,7 @@ def get_today_str() -> str:
     return now_business().strftime("%Y-%m-%d")
 
 
-def replace_today_placeholder(data: dict | list | str, today_str: str):
+def replace_today_placeholder(data: Any, today_str: str) -> Any:
     """递归替换数据中的 __TODAY__ 占位符"""
     if isinstance(data, dict):
         return {k: replace_today_placeholder(v, today_str) for k, v in data.items()}
@@ -55,7 +57,7 @@ def replace_today_placeholder(data: dict | list | str, today_str: str):
     return data
 
 
-SCENARIOS = {
+SCENARIOS: dict[str, dict[str, Any]] = {
     "weekday": {
         "description": "普通工作日（无特殊事件）",
         "overrides": {
@@ -315,16 +317,16 @@ def apply_scenario_overrides(base_data: dict, overrides: dict) -> dict:
 
 
 async def get_base_template_data(
-    data_fetcher: DataFetcher,
+    data_fetcher: DataFetcher | None,
     holiday_service: HolidayService,
-    fun_content_service: FunContentService,
+    fun_content_service: FunContentService | None,
     stock_index_service: StockIndexService | None,
     gold_price_service: GoldPriceService | None,
     daily_english_service: DailyEnglishService | None,
     data_computer: DataComputer,
-    logger,
+    logger: logging.Logger,
     proxy_url: str | None = None,
-) -> dict:
+) -> dict[str, Any]:
     """获取并计算一份可用于测试场景覆盖的基础模板数据。
 
     Args:
@@ -340,7 +342,7 @@ async def get_base_template_data(
     Returns:
         已经经过 ``DataComputer`` 计算的模板上下文字典。
     """
-    raw_data = {"news": await data_fetcher.fetch()}
+    raw_data: dict[str, Any] = {"news": await data_fetcher.fetch() if data_fetcher else None}
     raw_data["make_up_workdays"] = []
 
     try:
@@ -353,14 +355,15 @@ async def get_base_template_data(
         logger.warning("获取节假日失败: %s", safe_exception_for_log(e, proxy_url))
         raw_data["holidays"] = []
 
-    try:
-        from datetime import date
+    raw_data["fun_content"] = None
+    if fun_content_service:
+        try:
+            from datetime import date
 
-        fun_content = await fun_content_service.fetch_content(date.today())
-        raw_data["fun_content"] = fun_content
-    except Exception as e:
-        logger.warning("获取趣味内容失败: %s", safe_exception_for_log(e, proxy_url))
-        raw_data["fun_content"] = None
+            fun_content = await fun_content_service.fetch_content(date.today())
+            raw_data["fun_content"] = fun_content
+        except Exception as e:
+            logger.warning("获取趣味内容失败: %s", safe_exception_for_log(e, proxy_url))
 
     raw_data["kfc_copy"] = None
 
@@ -417,10 +420,10 @@ def build_output_filename(scenario_name: str | None, timestamp: str) -> str:
 
 async def render_scenario(
     scenario_name: str | None,
-    template_data: dict,
+    template_data: dict[str, Any],
     image_renderer: ImageRenderer,
     images_dir: str,
-    logger,
+    logger: logging.Logger,
 ) -> Path:
     """渲染单个测试场景并重命名输出文件。
 
@@ -451,7 +454,7 @@ async def render_scenario(
     return target_path
 
 
-async def main():
+async def main() -> None:
     """生成模拟特殊场景的测试图片"""
     args = parse_args()
     if args.list:
@@ -477,13 +480,15 @@ async def main():
 
         # 初始化各服务
         news_source = config.get_source(NewsSource)
-        data_fetcher = DataFetcher(
-            source=news_source,
-            logger=logger,
-            proxy_url=proxy_url,
-            ghproxy_urls=config.network.ghproxy_urls,
-            instances=config.instances,
-        )
+        data_fetcher: DataFetcher | None = None
+        if news_source:
+            data_fetcher = DataFetcher(
+                source=news_source,
+                logger=logger,
+                proxy_url=proxy_url,
+                ghproxy_urls=config.network.ghproxy_urls,
+                instances=config.instances,
+            )
         holiday_cache_dir = cache_dir / "holidays"
         holiday_source = config.get_source(HolidaySource)
         holiday_service = HolidayService(
@@ -494,9 +499,11 @@ async def main():
             proxy_url=proxy_url,
         )
         fun_content_source = config.get_source(FunContentSource)
-        fun_content_service = FunContentService(
-            fun_content_source, proxy_url=proxy_url, instances=config.instances
-        )
+        fun_content_service: FunContentService | None = None
+        if fun_content_source:
+            fun_content_service = FunContentService(
+                fun_content_source, proxy_url=proxy_url, instances=config.instances
+            )
         data_computer = DataComputer(
             text_limits=config.templates.config.text_limits,
             work_end_time=config.templates.config.work_end_time,

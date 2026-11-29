@@ -193,6 +193,8 @@ class DailyCache(ABC, Generic[T]):
             ) as tmp_file:
                 tmp_path = tmp_file.name
                 json.dump(cache_data, tmp_file, ensure_ascii=False, indent=2)
+                tmp_file.flush()
+                os.fsync(tmp_file.fileno())
 
             # 原子性地替换目标文件
             set_output_permissions(tmp_path)

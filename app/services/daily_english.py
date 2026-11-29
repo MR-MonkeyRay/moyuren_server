@@ -652,8 +652,14 @@ class SQLiteBackend:
         w = word.strip()
         if not w:
             return None
+        import sqlite3
+
         try:
             return await asyncio.to_thread(self._sync_lookup, w)
+        except sqlite3.DatabaseError as e:
+            await self._purge_if_corrupt_db(e)
+            self._logger.warning("SQLite lookup failed for %s: %s", w, e)
+            return None
         except Exception as e:
             self._logger.warning("SQLite lookup failed for %s: %s", w, e)
             return None
@@ -729,13 +735,51 @@ class SQLiteBackend:
         Side Effects:
             查询异常会写入 warning 日志。
         """
+        import sqlite3
+
         try:
             return await asyncio.to_thread(
                 self._sync_pick_random, seed, difficulty_range
             )
+        except sqlite3.DatabaseError as e:
+            await self._purge_if_corrupt_db(e)
+            self._logger.warning("SQLite pick_random failed: %s", e)
+            return None
         except Exception as e:
             self._logger.warning("SQLite pick_random failed: %s", e)
             return None
+
+    async def _purge_if_corrupt_db(self, exc: BaseException) -> None:
+        """检测到 SQLite 文件结构损坏时自动移除坏文件，使下次 ensure_ready 自愈重建。"""
+        import sqlite3
+
+        msg = str(exc).lower()
+        is_corrupt = (
+            type(exc) is sqlite3.DatabaseError
+            or "malformed" in msg
+            or "not a database" in msg
+            or "corrupt" in msg
+            or "no such table: stardict" in msg
+        )
+        if not is_corrupt or not self._db_path.exists():
+            return
+        async_lock = _get_ensure_ready_lock()
+        lock_file = Path(str(self._db_path) + ".lock")
+        try:
+            async with async_lock, async_file_lock(lock_file, timeout=5.0):
+                if self._db_path.exists():
+                    self._db_path.unlink(missing_ok=True)
+                    self._logger.warning(
+                        "Removed corrupted ECDICT sqlite file %s for self-healing: %s",
+                        self._db_path,
+                        exc,
+                    )
+        except Exception as cleanup_exc:
+            self._logger.warning(
+                "Failed to remove corrupted ECDICT sqlite file %s: %s",
+                self._db_path,
+                cleanup_exc,
+            )
 
     async def close(self) -> None:
         """关闭 SQLite 后端。

@@ -1333,3 +1333,28 @@ class TestCachedDailyEnglishService:
         )
 
         assert service._service._http_client is client
+
+
+class TestSQLiteBackendCorruptDbSelfHealing:
+    """验证 SQLite 词库文件损坏时自动摘除坏文件，支持下次 ensure_ready 自愈。"""
+
+    @pytest.mark.asyncio
+    async def test_corrupt_sqlite_file_is_removed_on_lookup_and_pick_random(
+        self, tmp_path: Path
+    ) -> None:
+        db_path = tmp_path / "stardict.db"
+        db_path.write_bytes(b"corrupted-not-a-sqlite-header")
+        backend = SQLiteBackend(
+            db_path=str(db_path),
+            download_url="https://example.com/ecdict.zip",
+            checksum_sha256="",
+            ghproxy_urls=[],
+            logger=logging.getLogger("test_corrupt_sqlite"),
+        )
+
+        assert await backend.lookup("hello") is None
+        assert not db_path.exists()
+
+        db_path.write_bytes(b"corrupted-again")
+        assert await backend.pick_random(20260205, (1, 5)) is None
+        assert not db_path.exists()

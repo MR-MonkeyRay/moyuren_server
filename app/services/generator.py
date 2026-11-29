@@ -643,11 +643,108 @@ async def generate_and_save_image(
     return await services.generator.generate(app, template_name, trigger)
 
 
+def build_daily_data_payload(
+    *,
+    date_str: str,
+    updated: str,
+    updated_at: int,
+    is_crazy_thursday: bool,
+    images: dict[str, str],
+    image_variants: dict[str, Any],
+    template_data: dict[str, Any],
+    raw_data: dict[str, Any],
+) -> dict[str, Any]:
+    """统一组装 DailyDataFile 字典结构，消除服务端与独立脚本之间的字段漂移。
+
+    Args:
+        date_str: 业务日期（YYYY-MM-DD）。
+        updated: 展示时区格式化后的更新时间。
+        updated_at: 13 位毫秒级时间戳。
+        is_crazy_thursday: 是否为疯狂星期四。
+        images: 模板名称到图片文件名的映射。
+        image_variants: 模板名称到图片变体列表的映射。
+        template_data: DataComputer 计算后的模板上下文字典。
+        raw_data: 原始外部数据源字典。
+
+    Returns:
+        符合 ``DailyDataFile`` 校验契约的完整数据字典。
+    """
+    date_info = template_data.get("date")
+    if not isinstance(date_info, dict):
+        date_info = {}
+    fun_content_raw = template_data.get("history")
+    kfc_content_raw = template_data.get("kfc_content")
+    freshness = template_data.get("data_freshness")
+    if not isinstance(freshness, dict):
+        freshness = {}
+
+    fun_content: dict[str, str] | None = None
+    if isinstance(fun_content_raw, dict) and fun_content_raw:
+        title = str(fun_content_raw.get("title", ""))
+        content_type = fun_content_raw.get("type")
+        if not isinstance(content_type, str) or not content_type:
+            content_type = "unknown"
+            if "冷笑话" in title:
+                content_type = "dad_joke"
+            elif "一言" in title:
+                content_type = "hitokoto"
+            elif "段子" in title:
+                content_type = "duanzi"
+            elif "摸鱼" in title:
+                content_type = "moyu_quote"
+        fun_content = {
+            "type": content_type,
+            "title": title,
+            "text": str(fun_content_raw.get("content", "")),
+        }
+
+    kfc_content = (
+        kfc_content_raw.get("content")
+        if isinstance(kfc_content_raw, dict) and kfc_content_raw
+        else None
+    )
+
+    return {
+        "date": date_str,
+        "updated": updated,
+        "updated_at": updated_at,
+        "images": images,
+        "image_variants": image_variants,
+        "weekday": date_info.get("week_cn", ""),
+        "lunar_date": date_info.get("lunar_date", ""),
+        "is_crazy_thursday": is_crazy_thursday,
+        "date_info": template_data.get("date"),
+        "weekend": template_data.get("weekend"),
+        "solar_term": template_data.get("solar_term"),
+        "guide": template_data.get("guide"),
+        "holidays": [
+            {k: v for k, v in h.items() if k != "color"}
+            for h in template_data.get("holidays", [])
+            if isinstance(h, dict)
+        ],
+        "news_list": [
+            item.get("text", "")
+            for item in template_data.get("news_list", [])
+            if isinstance(item, dict)
+        ],
+        "news_meta": template_data.get("news_meta"),
+        "fun_content": fun_content,
+        "kfc_content": kfc_content,
+        "kfc_content_full": template_data.get("kfc_content"),
+        "stock_indices": raw_data.get("stock_indices"),
+        "gold_price": raw_data.get("gold_price"),
+        "daily_english": template_data.get("daily_english"),
+        "is_stale": bool(freshness.get("is_stale", False)),
+        "source_date": freshness.get("source_date"),
+        "stale_sources": list(freshness.get("stale_sources", [])),
+    }
+
+
 async def _update_data_file(
     data_dir: str,
     filename: str,
-    template_data: dict,
-    raw_data: dict,
+    template_data: dict[str, Any],
+    raw_data: dict[str, Any],
     config: Any,
     template_name: str,
     now: datetime | None = None,
@@ -663,6 +760,7 @@ async def _update_data_file(
         config: 应用配置。
         template_name: 渲染所用的模板名称。
         now: 可选，本次生成使用的业务时间快照。
+        image_variants: 本模板新生成的图片变体列表。
 
     Raises:
         StorageError: 文件写入失败。
@@ -673,45 +771,11 @@ async def _update_data_file(
     business_date = now.date()
 
     def _write_data() -> dict[str, Any]:
-        """同步构建并原子写入业务日期的数据文件。
-
-        Raises:
-            StorageError: 当临时文件写入或替换目标数据文件失败时抛出。
-
-        Side Effects:
-            创建数据目录、合并已有图片映射，并替换当天 JSON 数据文件。
-        """
+        """同步构建并原子写入业务日期的数据文件。"""
         dir_path = Path(data_dir)
         dir_path.mkdir(parents=True, exist_ok=True)
 
         data_file = dir_path / f"{business_date.isoformat()}.json"
-
-        # 从 template_data 提取数据
-        date_info = template_data.get("date", {})
-        fun_content_raw = template_data.get("history", {})
-        kfc_content_raw = template_data.get("kfc_content")
-
-        # 构建趣味内容
-        fun_content = None
-        if fun_content_raw:
-            title = fun_content_raw.get("title", "")
-            content_type = fun_content_raw.get("type")
-            if content_type is None:
-                content_type = "unknown"
-                if "冷笑话" in title:
-                    content_type = "dad_joke"
-                elif "一言" in title:
-                    content_type = "hitokoto"
-                elif "段子" in title:
-                    content_type = "duanzi"
-                elif "摸鱼" in title:
-                    content_type = "moyu_quote"
-            fun_content = {"type": content_type, "title": title, "text": fun_content_raw.get("content", "")}
-
-        # 构建 KFC 文案
-        kfc_content = None
-        if kfc_content_raw and isinstance(kfc_content_raw, dict):
-            kfc_content = kfc_content_raw.get("content")
 
         # 缓存新鲜度以写入时间为准；业务字段仍使用时间快照。
         written_at = datetime.now(get_display_timezone())
@@ -729,44 +793,19 @@ async def _update_data_file(
             except StorageError:
                 pass
 
-        # 更新图片映射
         existing_images[template_name] = filename
-        # 替换原图时，同时替换其旧变体的引用。
         existing_variants[template_name] = image_variants or []
 
-        # 构建数据文件内容
-        data = {
-            "date": business_date.isoformat(),
-            "updated": updated_str,
-            "updated_at": updated_at_ms,
-            "images": existing_images,
-            "image_variants": existing_variants,
-            "weekday": date_info.get("week_cn", ""),
-            "lunar_date": date_info.get("lunar_date", ""),
-            "is_crazy_thursday": now.weekday() == 3,
-            "date_info": template_data.get("date"),
-            "weekend": template_data.get("weekend"),
-            "solar_term": template_data.get("solar_term"),
-            "guide": template_data.get("guide"),
-            "holidays": [
-                {k: v for k, v in h.items() if k != "color"}
-                for h in template_data.get("holidays", [])
-                if isinstance(h, dict)
-            ],
-            "news_list": [
-                item.get("text", "") for item in template_data.get("news_list", []) if isinstance(item, dict)
-            ],
-            "news_meta": template_data.get("news_meta"),
-            "fun_content": fun_content,
-            "kfc_content": kfc_content,
-            "kfc_content_full": template_data.get("kfc_content"),
-            "stock_indices": raw_data.get("stock_indices"),
-            "gold_price": raw_data.get("gold_price"),
-            "daily_english": template_data.get("daily_english"),
-            "is_stale": template_data.get("data_freshness", {}).get("is_stale", False),
-            "source_date": template_data.get("data_freshness", {}).get("source_date"),
-            "stale_sources": template_data.get("data_freshness", {}).get("stale_sources", []),
-        }
+        data = build_daily_data_payload(
+            date_str=business_date.isoformat(),
+            updated=updated_str,
+            updated_at=updated_at_ms,
+            is_crazy_thursday=now.weekday() == 3,
+            images=existing_images,
+            image_variants=existing_variants,
+            template_data=template_data,
+            raw_data=raw_data,
+        )
 
         DailyDataFile.model_validate(data).save_atomic(data_file)
         return data

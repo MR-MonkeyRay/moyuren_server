@@ -2,10 +2,10 @@
 """用于测试的单次图片渲染脚本。"""
 
 import asyncio
-import json
 import sys
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 # 将项目根目录加入模块搜索路径
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -20,7 +20,8 @@ from app.core.config import (
     StockIndexSource,
     load_config,
 )
-from app.core.fileutil import write_atomic
+from app.models.schemas import DailyDataFile
+from app.services.generator import build_daily_data_payload
 from app.core.logging import setup_logging
 from app.core.network import safe_exception_for_log
 from app.services.browser import browser_manager
@@ -72,13 +73,15 @@ async def main() -> None:
 
         # 初始化服务
         news_source = config.get_source(NewsSource)
-        data_fetcher = DataFetcher(
-            source=news_source,
-            logger=logger,
-            proxy_url=config.network.proxy_url,
-            ghproxy_urls=config.network.ghproxy_urls,
-            instances=config.instances,
-        )
+        data_fetcher: DataFetcher | None = None
+        if news_source:
+            data_fetcher = DataFetcher(
+                source=news_source,
+                logger=logger,
+                proxy_url=config.network.proxy_url,
+                ghproxy_urls=config.network.ghproxy_urls,
+                instances=config.instances,
+            )
         holiday_cache_dir = cache_dir / "holidays"
         holiday_source = config.get_source(HolidaySource)
         holiday_service: HolidayService | None = None
@@ -91,9 +94,11 @@ async def main() -> None:
                 proxy_url=config.network.proxy_url,
             )
         fun_content_source = config.get_source(FunContentSource)
-        fun_content_service = FunContentService(
-            fun_content_source, proxy_url=config.network.proxy_url, instances=config.instances
-        )
+        fun_content_service: FunContentService | None = None
+        if fun_content_source:
+            fun_content_service = FunContentService(
+                fun_content_source, proxy_url=config.network.proxy_url, instances=config.instances
+            )
 
         # 配置存在时初始化 KFC 服务
         kfc_service = None
@@ -157,7 +162,7 @@ async def main() -> None:
         logger.info("Starting image generation...")
 
         # 1. 获取数据
-        raw_data = {"news": await data_fetcher.fetch()}
+        raw_data: dict[str, Any] = {"news": await data_fetcher.fetch() if data_fetcher else None}
 
         # 1.1 获取节假日数据
         raw_data["holidays"] = []
@@ -178,19 +183,20 @@ async def main() -> None:
                 )
 
         # 1.2 获取趣味内容
-        try:
-            fun_content = await fun_content_service.fetch_content(business_date)
-            raw_data["fun_content"] = fun_content
-            if fun_content is None:
-                logger.warning("Failed to fetch fun content, using default")
-            else:
-                logger.info("Fetched fun content: %s", fun_content.get("title"))
-        except Exception as e:
-            logger.warning(
-                "Failed to fetch fun content, using default: %s",
-                safe_exception_for_log(e, config.network.proxy_url),
-            )
-            raw_data["fun_content"] = None
+        raw_data["fun_content"] = None
+        if fun_content_service:
+            try:
+                fun_content = await fun_content_service.fetch_content(business_date)
+                raw_data["fun_content"] = fun_content
+                if fun_content is None:
+                    logger.warning("Failed to fetch fun content, using default")
+                else:
+                    logger.info("Fetched fun content: %s", fun_content.get("title"))
+            except Exception as e:
+                logger.warning(
+                    "Failed to fetch fun content, using default: %s",
+                    safe_exception_for_log(e, config.network.proxy_url),
+                )
 
         # 1.3 获取 KFC 疯狂星期四文案（仅周四）
         raw_data["kfc_copy"] = None
@@ -278,75 +284,24 @@ async def main() -> None:
             ]
             logger.info("Image rendered for '%s': %s", tname, filename)
 
-        # 4. 更新数据文件
+        # 4. 更新数据文件（复用统一组装器与 DailyDataFile 强类型校验落盘）
         data_dir = cache_dir / "data"
         timestamp_fields = _build_timestamp_fields(now)
-        today_str = business_date.isoformat()
+        today_str = str(timestamp_fields["date"])
         data_file = data_dir / f"{today_str}.json"
 
-        # 从 template_data 中提取数据
-        date_info = template_data.get("date", {})
-        fun_content_raw = template_data.get("history", {})
-        kfc_content_raw = template_data.get("kfc_content")
+        data = build_daily_data_payload(
+            date_str=today_str,
+            updated=str(timestamp_fields["updated"]),
+            updated_at=int(timestamp_fields["updated_at"]),
+            is_crazy_thursday=bool(timestamp_fields["is_crazy_thursday"]),
+            images=all_filenames,
+            image_variants=all_variants,
+            template_data=template_data,
+            raw_data=raw_data,
+        )
 
-        # 构建趣味内容
-        fun_content = None
-        if fun_content_raw:
-            # 根据标题确定类型
-            title = fun_content_raw.get("title", "")
-            content_type = "unknown"
-            if "冷笑话" in title:
-                content_type = "dad_joke"
-            elif "一言" in title:
-                content_type = "hitokoto"
-            elif "段子" in title:
-                content_type = "duanzi"
-            elif "摸鱼" in title:
-                content_type = "moyu_quote"
-
-            fun_content = {
-                "type": content_type,
-                "title": title,
-                "text": fun_content_raw.get("content", ""),
-            }
-
-        # 构建 KFC 内容
-        kfc_content = None
-        if kfc_content_raw and isinstance(kfc_content_raw, dict):
-            kfc_content = kfc_content_raw.get("content")
-
-        data = {
-            **timestamp_fields,
-            "images": all_filenames,
-            "image_variants": all_variants,
-            "weekday": date_info.get("week_cn", ""),
-            "lunar_date": date_info.get("lunar_date", ""),
-            "fun_content": fun_content,
-            "kfc_content": kfc_content,
-            # 完整渲染数据字段
-            "date_info": template_data.get("date"),
-            "weekend": template_data.get("weekend"),
-            "solar_term": template_data.get("solar_term"),
-            "guide": template_data.get("guide"),
-            "news_list": [
-                item.get("text", "")
-                for item in template_data.get("news_list", [])
-                if isinstance(item, dict)
-            ],
-            "news_meta": template_data.get("news_meta"),
-            "holidays": [
-                {k: v for k, v in h.items() if k != "color"}
-                for h in template_data.get("holidays", [])
-                if isinstance(h, dict)
-            ],
-            "kfc_content_full": template_data.get("kfc_content"),
-            "stock_indices": raw_data.get("stock_indices"),
-            "is_stale": template_data.get("data_freshness", {}).get("is_stale", False),
-            "source_date": template_data.get("data_freshness", {}).get("source_date"),
-            "stale_sources": template_data.get("data_freshness", {}).get("stale_sources", []),
-        }
-
-        write_atomic(data_file, json.dumps(data, ensure_ascii=False, indent=2))
+        DailyDataFile.model_validate(data).save_atomic(data_file)
         logger.info("Data file updated: %s", data_file)
 
         # 输出结果
