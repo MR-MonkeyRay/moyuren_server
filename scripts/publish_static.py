@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""为容器部署生成静态产物。"""
+"""生成摸鱼日历静态站点发布产物（含按日归档目录与根目录 latest.* 文件）。"""
 
 import argparse
 import asyncio
@@ -155,19 +155,19 @@ def _build_timestamp_fields(now: datetime) -> dict[str, str | int | bool]:
 def parse_args() -> argparse.Namespace:
     """解析命令行参数。"""
     parser = argparse.ArgumentParser(
-        description="生成摸鱼日历静态产物"
+        description="生成摸鱼日历静态站点发布产物（输出当日归档目录与根目录 latest.* 文件）"
     )
     parser.add_argument(
         "--output",
         type=str,
         default="/output",
-        help="产物输出目录（默认：/output）",
+        help="静态产物输出根目录（默认：/output）",
     )
     parser.add_argument(
         "--base-url",
         type=str,
         default="https://moyuren.pages.dev",
-        help="静态站点基础 URL（默认：https://moyuren.pages.dev）",
+        help="静态站点公开根地址，用于拼接 TXT/Markdown 中的图片链接（默认：https://moyuren.pages.dev）",
     )
     return parser.parse_args()
 
@@ -359,7 +359,7 @@ def generate_md(
 
 
 async def main() -> None:
-    """生成静态产物。"""
+    """拉取真实数据、渲染默认模板并输出静态站点全套归档与 latest 文件。"""
     args = parse_args()
     output_dir = Path(args.output)
     base_url = args.base_url.rstrip("/")

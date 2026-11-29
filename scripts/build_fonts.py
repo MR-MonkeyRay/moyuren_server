@@ -143,7 +143,7 @@ def gb2312_hanzi_characters() -> set[str]:
 
 
 def gbk_hanzi_characters() -> set[str]:
-    """返回 CJK 统一表意文字基本区（U+4E00..U+9FA5，20,902 字），覆盖通用规范汉字及现代新闻常用字。"""
+    """返回 CJK 统一表意文字基本区汉字（U+4E00..U+9FA5，共 20,902 字，对应 GBK 主体汉字区）。"""
     return _characters_in_ranges(((0x4E00, 0x9FA5),))
 
 
@@ -207,7 +207,7 @@ def base_characters() -> set[str]:
 
 
 def build_charsets(project_root: Path) -> dict[str, set[str]]:
-    """构建各字体使用的拉丁文、标题汉字、一级常用汉字与全量规范汉字字符集。"""
+    """构建逐级扩充的 latin、title_cjk、level_1_cjk、full_cjk 四档字体子集字符表。"""
     shared = base_characters()
     template_characters = extract_template_non_ascii_characters(project_root / "templates")
     calendar_characters = extract_python_string_characters(

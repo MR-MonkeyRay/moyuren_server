@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""渲染测试场景：模拟节气、假期、周末等情况。"""
+"""多场景版式回归渲染脚本：基于构造覆盖项渲染周末、节气、调休补班、长假与降级等测试图（不改写每日 JSON）。"""
 
 import argparse
 import asyncio
@@ -266,13 +266,15 @@ def parse_args() -> argparse.Namespace:
     Returns:
         解析后的命令行命名空间。
     """
-    parser = argparse.ArgumentParser(description="渲染测试场景图片")
+    parser = argparse.ArgumentParser(
+        description="渲染指定版式测试场景图片（不传参数时默认渲染周末+节气+补班+长假组合场景）"
+    )
     group = parser.add_mutually_exclusive_group()
     group.add_argument(
-        "--scenario", choices=list(SCENARIOS.keys()), help="渲染指定场景"
+        "--scenario", choices=list(SCENARIOS.keys()), help="仅渲染指定的单一测试场景"
     )
-    group.add_argument("--all", action="store_true", help="渲染全部场景")
-    group.add_argument("--list", action="store_true", help="列出所有可用场景")
+    group.add_argument("--all", action="store_true", help="依次渲染全部内置测试场景")
+    group.add_argument("--list", action="store_true", help="打印所有可用测试场景名称与说明后退出")
     return parser.parse_args()
 
 

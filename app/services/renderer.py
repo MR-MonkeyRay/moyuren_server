@@ -65,6 +65,7 @@ class ImageRenderer:
     """复用浏览器渲染 HTML 模板并生成截图。"""
 
     MAX_VIEWPORT_HEIGHT = 4000  # 限制视口最大高度，避免内存和 CPU 问题
+    # 计算页面可见元素实际内容底边高度（含 body 底部内边距、边框与外边距）
     _CONTENT_HEIGHT_SCRIPT = """() => {
         const body = document.body;
         if (!body) {
@@ -172,7 +173,7 @@ class ImageRenderer:
             now: 可选的业务时间快照，用于输出文件名。
 
         Returns:
-            生成的图片文件名（如 "moyuren_moyuren_20260127_060001.jpg"）。
+            生成的图片文件名（如 "moyuren_20260127_060001.jpg"）。
 
         Raises:
             RenderError: 模板渲染或截图生成失败。
@@ -198,7 +199,7 @@ class ImageRenderer:
         finally:
             _active_render_degraded.reset(token)
 
-        # 第 3 步：原子写入文件
+        # 原子落盘正式图片
         filename = self._generate_filename(template_item.name, now=now)
         self._write_file_atomic(filename, image_bytes)
 
@@ -217,7 +218,7 @@ class ImageRenderer:
         data: dict[str, Any],
         template_name: str | None = None,
     ) -> bytes:
-        """将模板渲染为 JPEG 字节，不写入渲染输出或缓存。"""
+        """渲染模板并返回 JPEG 字节流（供预览使用，可读已有缓存但不落盘图片或新增资源缓存）。"""
         template_item = self.templates_config.get_template(template_name)
         render_start = time.monotonic()
         self.logger.info(
@@ -320,19 +321,21 @@ class ImageRenderer:
         *,
         persist_resource_cache: bool = True,
     ) -> bytes:
-        """使用 Playwright 从 HTML 生成截图。
+        """使用 Playwright 将 HTML 渲染为截图字节流。
 
         Args:
-            html_content: 要渲染的 HTML 内容。
-            viewport: 视口配置。
-            jpeg_quality: 截图的 JPEG 画质。
-            device_scale_factor: 渲染时的设备缩放倍数。
+            html_content: 待渲染的完整 HTML 字符串。
+            viewport: 初始视口宽高配置。
+            jpeg_quality: 输出 JPEG 编码质量（1–100）。
+            device_scale_factor: 设备像素缩放倍数。
+            template_name: 模板名称，用于日志诊断。
+            persist_resource_cache: 是否将新下载的远程资源写入磁盘缓存。
 
         Returns:
-            截图的图片字节。
+            编码后的截图字节内容。
 
         Raises:
-            RenderError: 截图生成失败。
+            RenderError: 页面加载、视口测量或截图失败时抛出。
         """
         page = None
         font_requests: _FontRequests | None = None
@@ -464,7 +467,7 @@ class ImageRenderer:
 
     @staticmethod
     def _valid_content_height(value: Any) -> int | None:
-        """规范化浏览器测量值，同时保留回退到声明高度的行为。"""
+        """校验并向上取整浏览器测得的内容高度；非有限正数时返回 None。"""
         if (
             isinstance(value, bool)
             or not isinstance(value, (int, float))
@@ -891,22 +894,22 @@ class ImageRenderer:
         blocked_urls: set[str] | None = None,
         persist_cache: bool = True,
     ) -> _CachedResource | None:
-        """读取或刷新远程渲染资源缓存。
+        """读取或刷新远程渲染资源缓存，刷新失败时自动回退旧缓存。
 
         Args:
             url: 远程资源 URL。
-            ttl: 缓存有效期，单位为秒。
-            timeout: 远程请求超时时间，单位为秒。
-            request_headers: 参与响应表示选择的浏览器请求头。
+            ttl: 缓存有效期（秒）。
+            timeout: 远程请求超时秒数。
+            request_headers: 参与内容协商的白名单浏览器请求头。
+            blocked_urls: 当前页面已记录过的被拦截 URL 集合，用于日志去重。
+            persist_cache: 刷新成功后是否落盘保存（预览模式为 False）。
 
         Returns:
-            可用于响应浏览器请求的缓存资源；无缓存且刷新失败时返回 None。
+            封装后的资源对象；无可用缓存且拉取失败时返回 None。
 
         Raises:
-            ValueError: 当远程资源大小超过配置限制时抛出。
-
-        Side Effects:
-            可能发起网络请求、写入缓存文件，并在刷新失败时写入警告日志。
+            RenderResourceRedirectError: 目标或重定向域名不在白名单，或超出重定向次数上限且无旧缓存可回退。
+            ValueError: 远程资源体积超限且无旧缓存可回退。
         """
         cache_identity = url
         if request_headers:
@@ -1003,20 +1006,23 @@ class ImageRenderer:
         blocked_urls: set[str] | None = None,
         max_redirects: int | None = None,
     ) -> tuple[str, bytes]:
-        """按流式下载远程资源，并在下载过程中限制资源大小。
+        """流式下载远程渲染资源，逐跳校验主机白名单并限制响应体积。
 
         Args:
             url: 远程资源 URL。
-            timeout: HTTP 请求超时时间，单位为秒。
-            request_headers: 浏览器内容协商头；仅包含安全白名单字段。
+            timeout: HTTP 请求超时秒数。
+            request_headers: 参与内容协商的白名单浏览器请求头。
+            blocked_urls: 当前页面已记录过的被拦截 URL 集合，用于日志去重。
+            max_redirects: 最大允许重定向跳数；为 None 时使用全局配置。
 
         Returns:
-            二元组，包含响应 Content-Type 和资源字节内容。
+            ``(content_type, body)`` 二元组。
 
         Raises:
-            ValueError: 当 Content-Length 或累计下载大小超过配置限制时抛出。
-            httpx.HTTPError: 当远程请求或 HTTP 状态异常时抛出。
-            OSError: 当底层网络读写失败时抛出。
+            RenderResourceRedirectError: 初始或重定向 URL 不在白名单，或超出重定向次数上限。
+            ValueError: Content-Length 或实际接收字节数超过体积上限。
+            httpx.HTTPError: 远程请求失败或返回非 2xx 状态码。
+            OSError: 底层网络读写异常。
         """
         max_size = self.render_config.remote_resource_max_size_kb * 1024
         if not self._is_allowed_resource_url(url):
@@ -1139,7 +1145,7 @@ class ImageRenderer:
     def _generate_filename(
         self, template_name: str, now: datetime | None = None
     ) -> str:
-        """为输出图片生成唯一文件名。
+        """按模板名和秒级业务时间戳生成输出图片文件名。
 
         Args:
             template_name: 文件名中包含的模板名称。

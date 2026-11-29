@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""用于测试的单次图片渲染脚本。"""
+"""单次全流程出图脚本：拉取真实数据源、渲染全部已发现模板并原子更新本地每日数据 JSON。"""
 
 import asyncio
 import sys
@@ -51,7 +51,7 @@ def _build_timestamp_fields(now: datetime) -> dict[str, str | int | bool]:
 
 
 async def main() -> None:
-    """生成一次图片。"""
+    """执行一次完整的取数、计算、全模板渲染、变体生成与每日 JSON 落盘。"""
     # 加载配置
     config = load_config()
     logger = setup_logging(config.logging, logger_name="render_once")

@@ -56,12 +56,12 @@ def _encode_png_to_jpeg(png_bytes: bytes, quality: int) -> bytes:
 
 @dataclass
 class _CachedResource:
-    """远程渲染资源的缓存读取结果。
+    """远程渲染资源的内存封装结果。
 
     Attributes:
-        body: 资源响应体字节内容。
-        content_type: 响应的 MIME 类型。
-        cache_state: 缓存命中状态，用于调试和响应头标记。
+        body: 资源字节内容（CSS 已完成相对路径改写）。
+        content_type: 响应 MIME 类型。
+        cache_state: 获取来源标记（cache hit / cache refresh / stale cache / direct fetch），仅供日志诊断。
     """
 
     body: bytes
@@ -103,14 +103,10 @@ class _FontRequests:
 
 
 def format_datetime(value: str | datetime | int | float | None) -> str:
-    """将日期时间转换为易读的显示格式。
+    """Jinja2 日期格式化过滤器：统一转为 "YYYY-MM-DD HH:MM"，空值或非法输入返回 "--"。
 
-    支持：
-    - YYYY/MM/DD HH:MM:SS 格式的字符串（如 "2026/02/01 07:22:32"）
-    - RFC3339 字符串（如 "2026-02-01T07:22:32+08:00"）
-    - datetime 对象
-    - Unix 时间戳（int/float，不含 bool）
-    - None 或无效值（返回 "--"）
+    支持 "YYYY/MM/DD HH:MM:SS"、ISO 8601 / RFC 3339 字符串（含 Z 后缀）、
+    datetime 对象及 Unix 秒级时间戳（int/float，排除 bool）。
     """
     # 处理 None
     if value is None:
@@ -205,7 +201,7 @@ def should_cache_resource(url: str, resource_type: str) -> bool:
 
 
 def guess_content_type(url: str) -> str:
-    """根据 URL 路径推断远程资源 Content-Type。"""
+    """根据 URL 扩展名或 Google Fonts 域名特征兜底推断 Content-Type。"""
     path = urlparse(url).path.lower()
     if path.endswith(".css") or "fonts.googleapis" in url:
         return "text/css; charset=utf-8"
