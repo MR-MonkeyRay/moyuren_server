@@ -5,6 +5,7 @@ import logging
 import time
 from datetime import datetime
 from pathlib import Path
+from collections.abc import Callable
 from typing import Any, cast
 
 from fastapi import FastAPI
@@ -29,6 +30,16 @@ INFLIGHT_WAIT_TIMEOUT_SEC = 90
 
 # 保留后台清理任务的引用，直到完成回调将其释放。
 _cleanup_tasks: set[asyncio.Task[None]] = set()
+
+
+async def _run_in_thread_shielded[T](func: Callable[..., T], /, *args: Any) -> T:
+    """在工作线程执行落盘操作；若协程被取消，等待线程完成后再传播取消。"""
+    task = asyncio.create_task(asyncio.to_thread(func, *args))
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        await asyncio.gather(task, return_exceptions=True)
+        raise
 
 
 def _read_data_file(data_file: Path) -> dict | None:
@@ -568,7 +579,7 @@ class ImageGenerator:
 
                         image_variants: list[ImageVariant] = []
                         try:
-                            image_variants = await run_in_thread_shielded(
+                            image_variants = await _run_in_thread_shielded(
                                 generate_variants, images_dir / filename, templates_config.config, logger,
                             )
                         except Exception as exc:
@@ -749,4 +760,4 @@ async def _update_data_file(
         DailyDataFile.model_validate(data).save_atomic(data_file)
         return data
 
-    return await run_in_thread_shielded(_write_data)
+    return await _run_in_thread_shielded(_write_data)
