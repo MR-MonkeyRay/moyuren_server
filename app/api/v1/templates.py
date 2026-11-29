@@ -27,7 +27,7 @@ async def get_templates(request: Request) -> JSONResponse:
     images: dict[str, str] = {}
     if data_file.exists():
         try:
-            images = DailyDataFile.load(data_file).images
+            images = (await asyncio.to_thread(DailyDataFile.load, data_file)).images
         except StorageError:
             pass
 

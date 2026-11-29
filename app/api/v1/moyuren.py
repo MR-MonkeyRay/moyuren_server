@@ -269,7 +269,7 @@ async def _load_data_for_date(
         )
 
     try:
-        daily_data = DailyDataFile.load(data_file)
+        daily_data = await asyncio.to_thread(DailyDataFile.load, data_file)
     except StorageError as e:
         logger.error("Failed to load data file: %s", e.message)
         cause = e.__cause__
@@ -299,7 +299,7 @@ async def _load_data_for_date(
         filename = _get_filename_for_template(images, template)
         known_template = template in images if template is not None else bool(images)
         if not known_template:
-            templates = config.get_templates_config().items
+            templates = (await asyncio.to_thread(config.get_templates_config)).items
             known_template = any(template is None or item.name == template for item in templates)
 
         if known_template:
@@ -508,7 +508,7 @@ async def _resolve_image_variant(
         return error
     assert image_path is not None
 
-    render_config = config.get_templates_config().config
+    render_config = (await asyncio.to_thread(config.get_templates_config)).config
     selected_format: ImageFormat = image_format or "jpeg"
     if selected_format not in render_config.output_formats:
         return JSONResponse(
@@ -662,7 +662,7 @@ async def get_moyuren(
     config = request.app.state.config
     requested_format = format or "jpeg"
     if encode in {"image", "url"} and requested_format not in (
-        config.get_templates_config().config.output_formats
+        (await asyncio.to_thread(config.get_templates_config)).config.output_formats
     ):
         return JSONResponse(
             content=error_response(

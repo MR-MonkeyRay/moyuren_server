@@ -129,7 +129,7 @@ async def ops_generate(request: Request) -> JSONResponse:
 
     try:
         results = await generate_and_save_image(request.app, trigger="manual")
-        templates_config = request.app.state.config.get_templates_config()
+        templates_config = await asyncio.to_thread(request.app.state.config.get_templates_config)
         total_templates = len(templates_config.items)
         data_dir = Path(request.app.state.config.paths.cache_dir) / "data"
         today_str = today_business().isoformat()
@@ -137,7 +137,7 @@ async def ops_generate(request: Request) -> JSONResponse:
         images: dict[str, str] = {}
         if data_file.exists():
             try:
-                images = DailyDataFile.load(data_file).images
+                images = (await asyncio.to_thread(DailyDataFile.load, data_file)).images
             except StorageError:
                 pass
 

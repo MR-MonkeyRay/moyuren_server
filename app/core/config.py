@@ -1507,6 +1507,12 @@ class AppConfig(BaseSettings):
                 )
         return self.templates
 
+    async def get_templates_config_async(self) -> TemplatesConfig:
+        """在工作线程中安全执行带同步锁的模板发现与热重载检查。"""
+        import asyncio
+
+        return await asyncio.to_thread(self.get_templates_config)
+
     @classmethod
     def from_yaml(cls, path: str = "config.yaml") -> "AppConfig":
         """从 YAML 文件加载并校验应用配置.
