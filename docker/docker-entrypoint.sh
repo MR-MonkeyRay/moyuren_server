@@ -1,15 +1,15 @@
 #!/bin/sh
 set -e
 
+# 兼容 MOYUREN_SERVER_* 标准配置变量与旧版短变量名
 PORT=${MOYUREN_SERVER_PORT:-${SERVER_PORT:-8000}}
 HOST=${MOYUREN_SERVER_HOST:-${SERVER_HOST:-0.0.0.0}}
 
-# 以 root 启动时：初始化挂载目录权限后降权到 appuser
+# 默认以 root 进入入口脚本：先修正宿主机挂载目录属主，再用 gosu 降权至 appuser 运行
 if [ "$(id -u)" = "0" ]; then
     mkdir -p /app/cache /app/logs
     chown -R appuser:appuser /app/cache /app/logs
 
-    # 如果传入了自定义命令，用 gosu 降权执行
     if [ $# -gt 0 ]; then
         exec gosu appuser "$@"
     fi
@@ -18,7 +18,7 @@ if [ "$(id -u)" = "0" ]; then
     exec gosu appuser uvicorn app.main:app --host "${HOST}" --port "${PORT}"
 fi
 
-# 非 root 直接运行（兼容已正确设置权限的场景）
+# 显式使用 --user 指定非 root 用户启动时，跳过 chown 直接运行（需宿主机提前授好挂载目录权限）
 if [ $# -gt 0 ]; then
     exec "$@"
 fi

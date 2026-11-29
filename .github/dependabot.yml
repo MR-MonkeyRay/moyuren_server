@@ -1,5 +1,7 @@
+# Dependabot 自动依赖更新配置（每周检查，统一向 develop 开发分支发起 PR）
 version: 2
 updates:
+  # Python 依赖：次版本与补丁合并为单个 PR，大版本升级单独提 PR 以便人工评估破坏性变更
   - package-ecosystem: "pip"
     directory: "/"
     target-branch: "develop"
@@ -15,8 +17,8 @@ updates:
         update-types:
           - "minor"
           - "patch"
-    # 主版本升级单独提交 PR 评审。
 
+  # GitHub Actions 工作流依赖（保持 40 位 commit SHA 固定引用同步升级）
   - package-ecosystem: "github-actions"
     directory: "/"
     target-branch: "develop"
@@ -26,6 +28,7 @@ updates:
     commit-message:
       prefix: "chore(deps)"
 
+  # Docker 基础镜像更新（扫描 docker/Dockerfile）
   - package-ecosystem: "docker"
     directory: "/docker"
     target-branch: "develop"
