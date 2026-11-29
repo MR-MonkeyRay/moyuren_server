@@ -221,3 +221,33 @@ class TestCalendarService:
 
         # is_today 标志应为布尔值
         assert isinstance(info["is_today"], bool)
+
+    def test_get_festivals_returns_clean_names_without_date_prefix(self) -> None:
+        """验证 get_festivals 返回纯节日名而非带日期前缀的字符串，且调休补班日不误标为法定假日。"""
+        ny = CalendarService.get_festivals(date(2026, 1, 1))
+        assert ny["festival_solar"] == "元旦"
+        assert ny["legal_holiday"] == "元旦"
+
+        sf = CalendarService.get_festivals(date(2026, 2, 17))
+        assert sf["festival_lunar"] == "春节"
+        assert sf["legal_holiday"] == "春节"
+
+        makeup = CalendarService.get_festivals(date(2026, 2, 14))
+        assert makeup["legal_holiday"] is None
+
+    def test_leap_lunar_month_names_and_spring_festival_exclusion(self) -> None:
+        """验证闰十一月映射为闰冬月，且闰正月及闰正月初一前一日不触发春节区间。"""
+        from tyme4py.lunar import LunarDay
+
+        # 2033 年含闰十一月（闰冬月）
+        leap_11_solar = LunarDay.from_ymd(2033, -11, 1).get_solar_day()
+        info = CalendarService.get_lunar_info(
+            date(leap_11_solar.get_year(), leap_11_solar.get_month(), leap_11_solar.get_day())
+        )
+        assert info["lunar_date"].startswith("闰冬月")
+
+        # 2262 年含闰正月：闰正月初一与正月末日（明日为闰正月初一）均不属于春节区间
+        leap_1_day1 = LunarDay.from_ymd(2262, -1, 1).get_solar_day()
+        leap_1_dt = date(leap_1_day1.get_year(), leap_1_day1.get_month(), leap_1_day1.get_day())
+        assert CalendarService.is_spring_festival_period(leap_1_dt) is False
+        assert CalendarService.is_spring_festival_period(leap_1_dt - timedelta(days=1)) is False

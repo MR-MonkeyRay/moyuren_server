@@ -830,10 +830,19 @@ class DomainDataAggregator:
                 updated_str = data.get("updated") or data.get("api_updated")
                 # 规范化为 RFC3339 格式
                 normalized_updated = normalize_datetime(updated_str) if updated_str else None
+                raw_ts = data.get("updated_at")
+                if raw_ts is None or raw_ts == "":
+                    raw_ts = data.get("api_updated_at")
+                updated_at: int | None = None
+                if raw_ts is not None and not isinstance(raw_ts, bool):
+                    try:
+                        updated_at = int(raw_ts)
+                    except (TypeError, ValueError):
+                        updated_at = None
                 return {
                     "date": data.get("date") or "",
                     "updated": normalized_updated,
-                    "updated_at": data.get("updated_at") or data.get("api_updated_at") or "",
+                    "updated_at": updated_at,
                 }
         return {}
 

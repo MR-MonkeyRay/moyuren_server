@@ -61,9 +61,12 @@ class TestGenerationBusyError:
     """测试 GenerationBusyError 异常。"""
 
     def test_is_exception(self) -> None:
-        """验证 GenerationBusyError 属于 Exception。"""
+        """验证 GenerationBusyError 继承 AppError 并绑定 GENERATION_BUSY 错误码。"""
+        from app.core.errors import AppError, ErrorCode
+
         error = GenerationBusyError("busy")
-        assert isinstance(error, Exception)
+        assert isinstance(error, AppError)
+        assert error.code == ErrorCode.GENERATION_BUSY
 
     def test_can_be_raised(self) -> None:
         """验证可以抛出 GenerationBusyError。"""

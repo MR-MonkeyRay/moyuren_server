@@ -642,6 +642,13 @@ class TestComputeNewsListEdgeCases:
         result = aggregator._compute_news_meta({})
         assert result == {}
 
+    def test_news_meta_missing_updated_at_is_none_not_empty_string(
+        self, aggregator: DomainDataAggregator
+    ) -> None:
+        """缺少时间戳时 updated_at 为 None 而非空字符串，保证与 NewsMetaSchema 类型一致。"""
+        result = aggregator._compute_news_meta({"news": {"data": {"date": "2026-02-04"}}})
+        assert result == {"date": "2026-02-04", "updated": None, "updated_at": None}
+
 
 class TestComputeHolidays:
     """测试 _compute_holidays 的节假日合并与去重逻辑。"""

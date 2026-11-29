@@ -143,8 +143,21 @@ class StorageError(AppError):
         super().__init__(message, code)
 
 
-class GenerationBusyError(Exception):
-    """生成任务正在进行中"""
+class GenerationBusyError(AppError):
+    """生成任务正在进行中。"""
+
+    def __init__(
+        self,
+        message: str = "Generation in progress",
+        code: ErrorCode = ErrorCode.GENERATION_BUSY,
+    ) -> None:
+        """初始化生成繁忙异常。
+
+        Args:
+            message: 生成繁忙提示说明。
+            code: 标准错误码，默认 ``GENERATION_5002``。
+        """
+        super().__init__(message, code)
 
 
 def error_response(code: ErrorCode, message: str) -> dict[str, Any]:

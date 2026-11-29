@@ -218,6 +218,8 @@ def today_business() -> date:
 _LUNAR_MONTH_NAMES = {
     "正月": "正月",
     "一月": "正月",
+    "闰正月": "闰正月",
+    "闰一月": "闰正月",
     "二月": "二月",
     "三月": "三月",
     "四月": "四月",
@@ -229,6 +231,8 @@ _LUNAR_MONTH_NAMES = {
     "十月": "十月",
     "十一月": "冬月",
     "十二月": "腊月",
+    "闰十一月": "闰冬月",
+    "闰十二月": "闰腊月",
 }
 
 # 节气英文名映射
@@ -274,14 +278,24 @@ class CalendarService:
 
     @staticmethod
     def is_spring_festival_period(dt: date) -> bool:
-        """判断是否在除夕至正月十五（含首尾），排除闰正月。"""
+        """判断是否在除夕至正月十五（含首尾），显式排除闰正月。"""
         try:
             solar = SolarDay.from_ymd(dt.year, dt.month, dt.day)
             lunar = solar.get_lunar_day()
-            if lunar.get_month() == 1 and lunar.get_day() <= 15:
+            lunar_month = lunar.get_lunar_month()
+            if (
+                not lunar_month.is_leap()
+                and lunar.get_month() == 1
+                and lunar.get_day() <= 15
+            ):
                 return True
             tomorrow = solar.next(1).get_lunar_day()
-            return bool(tomorrow.get_month() == 1 and tomorrow.get_day() == 1)
+            tomorrow_month = tomorrow.get_lunar_month()
+            return bool(
+                not tomorrow_month.is_leap()
+                and tomorrow.get_month() == 1
+                and tomorrow.get_day() == 1
+            )
         except Exception as e:
             logger.warning("Failed to check spring festival period for %s: %s", dt, e)
             return False
@@ -447,9 +461,13 @@ class CalendarService:
             legal_holiday = solar.get_legal_holiday()
 
             return {
-                "festival_solar": str(solar_festival) if solar_festival else None,
-                "festival_lunar": str(lunar_festival) if lunar_festival else None,
-                "legal_holiday": str(legal_holiday) if legal_holiday else None,
+                "festival_solar": solar_festival.get_name() if solar_festival else None,
+                "festival_lunar": lunar_festival.get_name() if lunar_festival else None,
+                "legal_holiday": (
+                    legal_holiday.get_name()
+                    if legal_holiday and not legal_holiday.is_work()
+                    else None
+                ),
             }
         except Exception as e:
             logger.warning("Failed to get festivals for %s: %s", dt, e)
