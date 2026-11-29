@@ -389,7 +389,7 @@ class ImageGenerator:
             task.exception()
 
     async def shutdown(self) -> None:
-        """关闭依赖服务前取消并等待生成及通知任务。"""
+        """关闭依赖服务前取消并等待生成、通知及后台缓存清理任务。"""
         task = self._task
         if task is not None:
             task.cancel()
@@ -399,6 +399,9 @@ class ImageGenerator:
             notification_task.cancel()
         if notification_tasks:
             await asyncio.gather(*notification_tasks, return_exceptions=True)
+        cleanup_tasks = tuple(_cleanup_tasks)
+        if cleanup_tasks:
+            await asyncio.gather(*cleanup_tasks, return_exceptions=True)
 
     async def _generate_and_save_image(
         self,
@@ -565,7 +568,7 @@ class ImageGenerator:
 
                         image_variants: list[ImageVariant] = []
                         try:
-                            image_variants = await asyncio.to_thread(
+                            image_variants = await run_in_thread_shielded(
                                 generate_variants, images_dir / filename, templates_config.config, logger,
                             )
                         except Exception as exc:
@@ -746,4 +749,4 @@ async def _update_data_file(
         DailyDataFile.model_validate(data).save_atomic(data_file)
         return data
 
-    return await asyncio.to_thread(_write_data)
+    return await run_in_thread_shielded(_write_data)

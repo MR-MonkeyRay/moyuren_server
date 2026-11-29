@@ -308,3 +308,24 @@ async def test_shutdown_cancels_initial_generation(
 
     assert startup_app.state.startup_task.cancelled()
     startup_app.state.scheduler.shutdown.assert_called_once()
+
+
+
+@pytest.mark.asyncio
+async def test_shutdown_stops_scheduler_before_draining_generator_and_closing_notifier(
+    startup_app: FastAPI,
+) -> None:
+    """停机时应先关闭调度器，再排空生成器并关闭通知客户端，防止关闭窗口重入任务。"""
+    order: list[str] = []
+    startup_app.state.scheduler.shutdown.side_effect = lambda: order.append("scheduler.shutdown")
+    startup_app.state.services.generator.shutdown = AsyncMock(
+        side_effect=lambda: order.append("generator.shutdown")
+    )
+    startup_app.state.services.notifier = SimpleNamespace(
+        close=AsyncMock(side_effect=lambda: order.append("notifier.close"))
+    )
+
+    async with main_module.lifespan(startup_app):
+        await asyncio.wait_for(startup_app.state.startup_task, timeout=2)
+
+    assert order == ["scheduler.shutdown", "generator.shutdown", "notifier.close"]

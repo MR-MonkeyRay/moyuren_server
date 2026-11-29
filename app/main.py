@@ -144,28 +144,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         yield
     finally:
         logger.info("Shutting down Moyuren API...")
+        # 1. 先取消启动与预热任务并停止调度器，阻断关闭窗口期间产生新的定时触发
         startup_task = app.state.startup_task
         if not startup_task.done():
             logger.info("Cancelling startup task...")
             startup_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await startup_task
-
-        try:
-            await services.generator.shutdown()
-        except Exception as exc:
-            logger.warning(
-                "Failed to shutdown image generator: %s", safe_exception_for_log(exc)
-            )
-
-        if services.notifier is not None:
-            try:
-                await services.notifier.close()
-            except Exception as exc:
-                logger.warning(
-                    "Failed to close webhook notifier: %s",
-                    safe_exception_for_log(exc),
-                )
 
         warmup_task = app.state.browser_warmup_task
         if not warmup_task.done():
@@ -175,6 +160,24 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 await warmup_task
 
         scheduler.shutdown()
+
+        # 2. 排空正在运行的生成、通知与缓存清理后台任务
+        try:
+            await services.generator.shutdown()
+        except Exception as exc:
+            logger.warning(
+                "Failed to shutdown image generator: %s", safe_exception_for_log(exc)
+            )
+
+        # 3. 关闭外部客户端与浏览器资源
+        if services.notifier is not None:
+            try:
+                await services.notifier.close()
+            except Exception as exc:
+                logger.warning(
+                    "Failed to close webhook notifier: %s",
+                    safe_exception_for_log(exc),
+                )
         if services.stock_index_service is not None:
             try:
                 await services.stock_index_service.close()
