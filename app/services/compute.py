@@ -1,6 +1,5 @@
 """业务计算服务模块。"""
 
-import calendar
 import logging
 import math
 import re
@@ -16,53 +15,16 @@ from app.core.config import (
     ThemesConfig,
 )
 from app.services.calendar import CalendarService, get_business_timezone, now_business
-from app.services.gold_price import (
-    parse_optional_finite_float,
-    parse_positive_finite_price,
+from app.services.compute_helpers import (
+    _compute_data_freshness,
+    _extract_news_date,
+    compute_gold_price_payload,
+    compute_payday_payload,
+    compute_stock_indices_payload,
+    merge_upcoming_holidays,
 )
 
 logger = logging.getLogger(__name__)
-
-
-def _extract_news_date(raw_data: dict[str, Any]) -> date | None:
-    """从原始新闻数据中提取日期并规范化。"""
-    news = raw_data.get("news")
-    if not isinstance(news, dict):
-        return None
-    data = news.get("data")
-    if not isinstance(data, dict):
-        return None
-    value = data.get("date")
-    if not isinstance(value, str):
-        return None
-
-    normalized = value.strip()
-    for pattern in ("%Y-%m-%d", "%Y/%m/%d", "%Y年%m月%d日"):
-        try:
-            return datetime.strptime(normalized, pattern).date()
-        except ValueError:
-            continue
-    return None
-
-
-def _compute_data_freshness(
-    raw_data: dict[str, Any], business_date: date
-) -> dict[str, bool | str | None | list[str]]:
-    """计算模板数据的新鲜度标记。"""
-    news_date = _extract_news_date(raw_data)
-    raw_stale_sources = raw_data.get("stale_sources")
-    stale_sources = (
-        list(dict.fromkeys(item for item in raw_stale_sources if isinstance(item, str)))
-        if isinstance(raw_stale_sources, list)
-        else []
-    )
-    news_is_stale = news_date is not None and news_date != business_date
-    return {
-        "is_stale": bool(stale_sources) or news_is_stale,
-        "news_is_stale": news_is_stale,
-        "source_date": news_date.isoformat() if news_date is not None else None,
-        "stale_sources": stale_sources,
-    }
 
 
 # 时区缩写映射表（映射到 UTC 偏移）
@@ -311,150 +273,12 @@ class DomainDataAggregator:
         }
 
     def _compute_stock_indices(self, raw_data: dict[str, Any]) -> dict[str, Any] | None:
-        """计算模板所需的股票指数数据。
-
-        Args:
-            raw_data: 原始数据字典。
-
-        Returns:
-            股票指数数据字典或 None。
-        """
-        data = raw_data.get("stock_indices")
-        # 增加类型校验
-        if not isinstance(data, dict):
-            # 数据完全缺失，返回带标志的空结构
-            return {
-                "indices": [],
-                "updated": None,
-                "is_stale": False,
-                "is_data_missing": True,  # 标记数据获取失败
-            }
-
-        items_raw = data.get("items")
-        if not isinstance(items_raw, list):
-            return {
-                "indices": [],
-                "updated": None,
-                "is_stale": False,
-                "is_data_missing": True,
-            }
-
-        items = []
-        for item in items_raw:
-            # 过滤非字典元素
-            if not isinstance(item, dict):
-                continue
-
-            # 安全转换价格类型，并按指定小数位格式化
-            price = item.get("price")
-            if price is not None:
-                try:
-                    price_str = f"{float(price):,.2f}"
-                except (TypeError, ValueError):
-                    price_str = "--"
-            else:
-                price_str = "--"
-
-            # 安全转换涨跌幅类型并格式化为百分比
-            change_pct = item.get("change_pct")
-            if change_pct is not None:
-                try:
-                    pct_value = float(change_pct)
-                    change_pct_str = f"{'+' if pct_value > 0 else ''}{pct_value:.2f}%"
-                except (TypeError, ValueError):
-                    change_pct_str = "--"
-            else:
-                change_pct_str = "--"
-
-            # 布尔类型字段规范化
-            is_trading_day_raw = item.get("is_trading_day", True)
-            if isinstance(is_trading_day_raw, str):
-                is_trading_day = is_trading_day_raw.lower() not in ["false", "0", ""]
-            elif isinstance(is_trading_day_raw, (int, float)):
-                is_trading_day = bool(is_trading_day_raw)
-            else:
-                is_trading_day = bool(is_trading_day_raw)
-
-            items.append(
-                {
-                    "name": item.get("name") or "",
-                    "price": price_str,
-                    "change_pct": change_pct_str,
-                    "trend": item.get("trend") or "flat",
-                    "market": item.get("market") or "",
-                    "is_trading_day": is_trading_day,
-                }
-            )
-
-        return {
-            "indices": items,
-            "updated": data.get("updated"),
-            "is_stale": data.get("is_stale", False),
-            "is_data_missing": bool(data.get("is_data_missing")) or not items,
-        }
+        """计算模板所需的股票指数数据。"""
+        return compute_stock_indices_payload(raw_data)
 
     def _compute_gold_price(self, raw_data: dict[str, Any]) -> dict[str, Any] | None:
-        """计算模板所需的金价数据。
-
-        注意：60s 上游 ``sell_price`` 为黄金回收价而非昨日收盘价，
-        零售价与回收价的差值仅代表买卖折价（``spread_pct``），不能作为日涨跌趋势（``trend``）。
-        仅当上游显式提供真实日涨跌幅（``change_pct``）或昨收价（``yesterday_price``）时才计算涨跌方向；
-        否则保持中性 ``trend='flat'`` 并输出 ``recycle_price`` 供模板展示回收价。
-
-        Args:
-            raw_data: 原始数据字典。
-
-        Returns:
-            金价信息字典或 None。
-        """
-        data = raw_data.get("gold_price")
-        if not isinstance(data, dict) or "sell_price" not in data:
-            return None
-
-        today_price = parse_positive_finite_price(data.get("today_price"))
-        if today_price is None:
-            return None
-
-        raw_sell = data.get("sell_price")
-        if raw_sell is None or isinstance(raw_sell, bool):
-            return None
-        sell_price = parse_optional_finite_float(raw_sell)
-        if sell_price is None or sell_price < 0:
-            return None
-
-        spread = today_price - sell_price
-        spread_pct = (spread / sell_price) * 100 if sell_price > 0 else 0.0
-        recycle_price = f"{sell_price:.2f}" if sell_price > 0 else None
-
-        real_change_pct = parse_optional_finite_float(data.get("change_pct"))
-        if real_change_pct is None:
-            yesterday_price = parse_positive_finite_price(data.get("yesterday_price"))
-            if yesterday_price is not None:
-                real_change_pct = ((today_price - yesterday_price) / yesterday_price) * 100
-
-        if real_change_pct is not None:
-            trend = "up" if real_change_pct > 0 else ("down" if real_change_pct < 0 else "flat")
-            change_pct_str: str | None = f"{real_change_pct:+.2f}%"
-        else:
-            trend = "flat"
-            change_pct_str = None
-
-        raw_unit = data.get("unit")
-        unit = (
-            self._truncate(raw_unit.strip(), 16)
-            if isinstance(raw_unit, str) and raw_unit.strip()
-            else "元/克"
-        )
-
-        return {
-            "name": "今日金价",
-            "price": f"{today_price:.2f}",
-            "recycle_price": recycle_price,
-            "unit": unit,
-            "spread_pct": f"{spread_pct:+.2f}%",
-            "change_pct": change_pct_str,
-            "trend": trend,
-        }
+        """计算模板所需的金价数据。"""
+        return compute_gold_price_payload(raw_data, self._truncate)
 
     def _compute_kfc(self, now: datetime, raw_data: dict[str, Any]) -> dict[str, Any] | None:
         """仅在周四且有内容时生成 KFC 文案数据。
@@ -686,50 +510,9 @@ class DomainDataAggregator:
             "end_time": self._work_end_time,
         }
 
-    @staticmethod
-    def _shift_month(year: int, month: int, delta: int) -> tuple[int, int]:
-        """按月偏移年月并处理跨年进退位。"""
-        month_index = (year * 12 + (month - 1)) + delta
-        return month_index // 12, (month_index % 12) + 1
-
-    def _resolve_payday_for_month(self, year: int, month: int) -> date:
-        """计算指定年月的实际发薪日（含短月钳位与周末提前/顺延规则）。"""
-        last_day = calendar.monthrange(year, month)[1]
-        clamped_day = min(self._payday.day_of_month, last_day)
-        target = date(year, month, clamped_day)
-        weekday = target.weekday()
-        if self._payday.shift_weekend == "before":
-            if weekday == 5:
-                return target - timedelta(days=1)
-            if weekday == 6:
-                return target - timedelta(days=2)
-        elif self._payday.shift_weekend == "after":
-            if weekday == 5:
-                return target + timedelta(days=2)
-            if weekday == 6:
-                return target + timedelta(days=1)
-        return target
-
     def _compute_payday(self, now: datetime) -> dict[str, Any] | None:
         """计算下一个发薪日倒计时；未启用时返回 None。"""
-        if not self._payday.enabled:
-            return None
-        today = now.date()
-        candidates = [
-            self._resolve_payday_for_month(*self._shift_month(today.year, today.month, offset))
-            for offset in (-1, 0, 1, 2)
-        ]
-        target_date = next(
-            (candidate for candidate in sorted(set(candidates)) if candidate >= today),
-            candidates[-1],
-        )
-        days_left = (target_date - today).days
-        return {
-            "date": target_date.isoformat(),
-            "days_left": days_left,
-            "is_today": days_left == 0,
-            "day_of_month": self._payday.day_of_month,
-        }
+        return compute_payday_payload(self._payday, now.date())
 
     def _compute_progress(self, now: datetime) -> dict[str, float]:
         """计算周、月、年的进度百分比。
@@ -902,22 +685,10 @@ class DomainDataAggregator:
         return {}
 
     def _compute_holidays(self, now: datetime, raw_data: dict[str, Any]) -> list[dict[str, Any]]:
-        """整合三种数据源的节日数据。
-
-        Args:
-            now: 当前日期时间。
-            raw_data: 原始 API 数据字典，预期包含 HolidayService 提供的 holidays 键。
-
-        Returns:
-            节日字典列表，每项包含 name、start_date、end_date、duration、
-            days_left、is_legal_holiday、color。
-        """
+        """整合法定节假日、农历节日与公历节日数据。"""
         today = now.date()
-
-        # 获取三种数据源
         legal_holidays = raw_data.get("holidays", [])
 
-        # CalendarService 返回值校验
         solar_festivals = CalendarService.get_upcoming_solar_festivals(today)
         if not isinstance(solar_festivals, list):
             solar_festivals = []
@@ -926,219 +697,12 @@ class DomainDataAggregator:
         if not isinstance(lunar_festivals, list):
             lunar_festivals = []
 
-        # 使用名称作为主键去重（法定假日优先）
-        name_map: dict[str, dict[str, Any]] = {}
-
-        # 特殊节假日名称简化映射
-        # 用于处理地方性节假日等超长名称
-        special_name_simplify = {
-            "广西壮族自治区三月三": "三月三",
-            "西藏百万农奴解放纪念日": "农奴解放日",
-            "新疆肉孜节": "肉孜节",
-            "新疆古尔邦节": "古尔邦节",
-            "宁夏开斋节": "开斋节",
-            "宁夏古尔邦节": "古尔邦节",
-        }
-
-        def simplify_holiday_name(name: str) -> str:
-            """简化节假日名称，处理超长的地方性节假日名称."""
-            # 先检查特殊映射
-            if name in special_name_simplify:
-                return special_name_simplify[name]
-            # 通用规则：去除省份/自治区前缀
-            prefixes = [
-                "广西壮族自治区",
-                "新疆维吾尔自治区",
-                "西藏自治区",
-                "内蒙古自治区",
-                "宁夏回族自治区",
-                "新疆",
-                "西藏",
-                "内蒙古",
-                "宁夏",
-                "广西",
-            ]
-            for prefix in prefixes:
-                if name.startswith(prefix):
-                    simplified = name[len(prefix) :]
-                    if simplified:  # 确保简化后不为空
-                        return simplified
-            return name
-
-        # 先加入法定假日（优先级最高）
-        if legal_holidays and isinstance(legal_holidays, list):
-            for h in legal_holidays:
-                if not isinstance(h, dict):
-                    continue
-                raw_name = h.get("name", "")
-                start_date = h.get("start_date", "")
-                if raw_name and start_date:
-                    # 简化节假日名称
-                    name = simplify_holiday_name(raw_name)
-                    # 确保 duration 和 days_left 为 int 类型
-                    try:
-                        duration = int(h.get("duration", 1))
-                    except (TypeError, ValueError):
-                        duration = 1
-                    try:
-                        days_left = int(h.get("days_left", 0))
-                    except (TypeError, ValueError):
-                        days_left = 0
-
-                    # 布尔类型字段规范化
-                    is_off_day_raw = h.get("is_off_day", True)
-                    if isinstance(is_off_day_raw, str):
-                        is_off_day = is_off_day_raw.lower() not in ["false", "0", ""]
-                    else:
-                        is_off_day = bool(is_off_day_raw) if is_off_day_raw is not None else True
-
-                    candidate = {
-                        "name": name,
-                        "start_date": start_date,
-                        "end_date": h.get("end_date") or start_date,
-                        "duration": duration,
-                        "days_left": days_left,
-                        "is_legal_holiday": True,
-                        "color": "#E67E22",
-                        "is_off_day": is_off_day,
-                    }
-                    existing = name_map.get(name)
-                    if existing is None or days_left < existing["days_left"]:
-                        name_map[name] = candidate
-
-        # 检查名称是否与已有法定假日重复（基于核心词匹配）
-        # 白名单：这些名称不进行规范化处理
-        preserved_names = {"春节", "元旦", "清明", "端午", "中秋", "国庆", "劳动"}
-
-        def normalize_name(name: str) -> str:
-            """提取节日名称的核心词，去除常见后缀."""
-            # 白名单中的名称直接返回
-            if name in preserved_names:
-                return name
-            # 按长度降序排列后缀，避免短后缀优先匹配
-            suffixes = ["节假期", "假期", "节日", "节"]
-            for suffix in suffixes:
-                if name.endswith(suffix) and len(name) > len(suffix):
-                    core = name[: -len(suffix)]
-                    # 如果核心词在白名单中，返回核心词
-                    if core in preserved_names:
-                        return core
-                    # 核心词太短（小于2字符）则不规范化
-                    if len(core) < 2:
-                        continue
-                    return core
-            return name
-
-        def is_duplicate_name(name: str) -> bool:
-            """检查是否与已有法定假日核心词重复."""
-            core_name = normalize_name(name)
-            for existing_name in name_map:
-                existing_core = normalize_name(existing_name)
-                # 核心词完全匹配才认为是重复
-                if core_name == existing_core:
-                    return True
-            return False
-
-        def merge_contained_festival(name: str, solar_date: Any) -> bool:
-            """将假期区间内的不同名节日并入法定休假行，保留列表名额。"""
-            try:
-                festival_date = date.fromisoformat(solar_date)
-            except (TypeError, ValueError):
-                return False
-            for holiday in name_map.values():
-                if not holiday["is_legal_holiday"] or not holiday["is_off_day"]:
-                    continue
-                try:
-                    start = date.fromisoformat(holiday["start_date"])
-                    end = date.fromisoformat(holiday["end_date"])
-                except (TypeError, ValueError):
-                    continue
-                if start <= festival_date <= end:
-                    names = holiday["name"].split(" · ")
-                    if not any(normalize_name(item) == normalize_name(name) for item in names):
-                        holiday["name"] = f"{holiday['name']} · {name}"
-                    return True
-            return False
-
-        # 加入农历节日（如果该名称没有法定假日）
-        for f in lunar_festivals:
-            if not isinstance(f, dict):
-                continue
-            festival_name = f.get("name")
-            solar_date = f.get("solar_date")
-            festival_days_left = f.get("days_left")
-            # 检查必需字段
-            if (
-                not isinstance(festival_name, str)
-                or not festival_name
-                or not solar_date
-                or festival_days_left is None
-            ):
-                continue
-
-            # 确保 days_left 为 int 类型
-            try:
-                days_left = int(festival_days_left)
-            except (TypeError, ValueError):
-                continue
-
-            if merge_contained_festival(festival_name, solar_date):
-                continue
-            if festival_name not in name_map and not is_duplicate_name(festival_name):
-                name_map[festival_name] = {
-                    "name": festival_name,
-                    "start_date": solar_date,
-                    "end_date": solar_date,
-                    "duration": 1,
-                    "days_left": days_left,
-                    "is_legal_holiday": False,
-                    "color": None,
-                    "is_off_day": False,
-                }
-
-        # 加入公历节日（如果该名称没有）
-        for f in solar_festivals:
-            if not isinstance(f, dict):
-                continue
-            festival_name = f.get("name")
-            solar_date = f.get("solar_date")
-            festival_days_left = f.get("days_left")
-            # 检查必需字段
-            if (
-                not isinstance(festival_name, str)
-                or not festival_name
-                or not solar_date
-                or festival_days_left is None
-            ):
-                continue
-
-            # 确保 days_left 为 int 类型
-            try:
-                days_left = int(festival_days_left)
-            except (TypeError, ValueError):
-                continue
-
-            if merge_contained_festival(festival_name, solar_date):
-                continue
-            if festival_name not in name_map and not is_duplicate_name(festival_name):
-                name_map[festival_name] = {
-                    "name": festival_name,
-                    "start_date": solar_date,
-                    "end_date": solar_date,
-                    "duration": 1,
-                    "days_left": days_left,
-                    "is_legal_holiday": False,
-                    "color": None,
-                    "is_off_day": False,
-                }
-
-        # 按 days_left 排序并返回前10个
-        result = sorted(name_map.values(), key=lambda x: x["days_left"])
-        for holiday in result:
-            holiday["name"] = self._truncate(
-                str(holiday["name"]), self._text_limits.holiday_name
-            )
-        return result[:10]
+        return merge_upcoming_holidays(
+            legal_holidays,
+            solar_festivals,
+            lunar_festivals,
+            self._text_limits.holiday_name,
+        )
 
 
 class TemplateAdapter:
@@ -1259,3 +823,13 @@ class DataComputer:
     def adapter(self) -> TemplateAdapter:
         """获取模板适配器。"""
         return self._adapter
+
+
+__all__ = [
+    "DataComputer",
+    "DomainDataAggregator",
+    "TemplateAdapter",
+    "_compute_data_freshness",
+    "_extract_news_date",
+    "normalize_datetime",
+]

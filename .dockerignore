@@ -1,0 +1,75 @@
+# Git & CI
+.git
+.github
+.gitignore
+.gitattributes
+.gitleaks.toml
+.gitleaksignore
+
+# Python caches & build artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
+
+# IDE & OS
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# Runtime state, tests, examples & local outputs
+logs/
+cache/
+static/
+output/
+tests/
+example/
+.playwright/
+
+# Local env & secrets
+.env
+.env.*
+config.yaml.local
+
+# Docker & deployment manifests
+deploy/
+docker/Dockerfile
+docker/Dockerfile.dockerignore
+.dockerignore
+
+# Documentation & reports
+*.md
+*.log
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/

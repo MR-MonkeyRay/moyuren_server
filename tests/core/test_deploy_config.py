@@ -59,3 +59,25 @@ def test_github_workflows_are_valid_yaml_and_pin_node24_shas() -> None:
             if target.startswith("./"):
                 continue
             assert sha_ref_pattern.fullmatch(target), f"{wf.name} unpinned action: {target}"
+
+
+def test_dockerignore_and_agents_readme_anchors_are_consistent() -> None:
+    """根目录 .dockerignore 排除测试与缓存，且 AGENTS.md 引用的 README 锚点真实存在。"""
+    repo_root = Path(__file__).resolve().parents[2]
+    dockerignore = (repo_root / ".dockerignore").read_text(encoding="utf-8")
+    for pattern in (".git", ".github", "tests/", "cache/", "logs/"):
+        assert pattern in dockerignore
+
+    agents_md = (repo_root / "AGENTS.md").read_text(encoding="utf-8")
+    readme_md = (repo_root / "README.md").read_text(encoding="utf-8")
+    assert "README.md#字体许可与重建" in agents_md
+    assert "### 字体许可与重建" in readme_md
+
+    from app.models.schemas import MoyurenDetailResponse
+    import json
+
+    for example_file in sorted((repo_root / "example").glob("detail_*.json")):
+        payload = json.loads(example_file.read_text(encoding="utf-8"))
+        validated = MoyurenDetailResponse.model_validate(payload)
+        assert validated.daily_english is not None
+        assert "payday" in payload

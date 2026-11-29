@@ -1,9 +1,12 @@
-# Git
+# Git & CI
 .git
+.github
 .gitignore
 .gitattributes
+.gitleaks.toml
+.gitleaksignore
 
-# Python
+# Python caches & build artifacts
 __pycache__/
 *.py[cod]
 *$py.class
@@ -25,45 +28,48 @@ wheels/
 .installed.cfg
 *.egg
 
-# Virtual Environment
+# Virtual environments
 .venv/
 venv/
 ENV/
 env/
 
-# IDE
+# IDE & OS
 .vscode/
 .idea/
 *.swp
 *.swo
 *~
-
-# OS
 .DS_Store
 Thumbs.db
 
-# Project specific
+# Runtime state, tests, examples & local outputs
 logs/
 cache/
 static/
+output/
+tests/
+example/
 .playwright/
 
-# Environment
+# Local env & secrets
 .env
 .env.*
 config.yaml.local
 
-# Docker
+# Docker & deployment manifests
 deploy/
 docker/Dockerfile
 docker/Dockerfile.dockerignore
+.dockerignore
 
-# Documentation
-README.md
+# Documentation & reports
 *.md
-
-# Misc
 *.log
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
 .coverage
+.coverage.*
+coverage.xml
 htmlcov/

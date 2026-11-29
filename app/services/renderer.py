@@ -1,27 +1,22 @@
 """图片渲染服务模块。"""
 
 import asyncio
+import contextvars
 import hashlib
 import inspect
-import io
 import json
 import logging
 import math
 import os
-import re
 import tempfile
 import time
-import contextvars
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlparse
 
 import httpx
 from jinja2 import Environment, FileSystemLoader, TemplateError
-from PIL import Image
-from markupsafe import Markup, escape
 
 from app.core.config import (
     TemplateItemConfig,
@@ -29,157 +24,41 @@ from app.core.config import (
     TemplatesConfig,
     ViewportConfig,
 )
-from app.core.network import create_async_client, safe_exception_for_log
 from app.core.errors import RenderError, RenderResourceRedirectError
 from app.core.fileutil import set_output_permissions
+from app.core.network import create_async_client, safe_exception_for_log
 from app.services.browser import browser_manager
 from app.services.calendar import now_business
-
-_CACHEABLE_RESOURCE_TYPES = {"stylesheet", "font"}
-_CACHEABLE_HOST_SUFFIXES = (
-    "fonts.googleapis.com",
-    "fonts.googleapis.cn",
-    "fonts.gstatic.com",
-    "fonts.gstatic.cn",
+from app.services.render_resources import (
+    _CACHEABLE_HOST_SUFFIXES,
+    _CACHEABLE_RESOURCE_TYPES,
+    _CONTENT_NEGOTIATION_HEADERS,
+    _LOCAL_FONT_HOST,
+    _LOCAL_FONT_PATH,
+    _PNG_MAGIC,
+    _CachedResource,
+    _encode_png_to_jpeg,
+    _FontRequests,
+    _TrackedResource,
+    cached_resource_headers,
+    content_negotiation_headers,
+    format_datetime,
+    guess_content_type,
+    is_allowed_resource_url,
+    nl2br,
+    read_cached_resource_body,
+    read_cached_resource_meta,
+    resource_url_for_log,
+    rewrite_css_urls,
+    sanitize_url_for_log,
+    should_cache_resource,
+    stream_remote_resource,
+    write_cached_resource,
 )
-_CONTENT_NEGOTIATION_HEADERS = ("user-agent", "accept")
-_LOCAL_FONT_HOST = "fonts.moyuren.invalid"
-_LOCAL_FONT_PATH = re.compile(r"/[A-Za-z0-9._-]+\.(woff2|css)")
-_PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+
 _active_render_degraded: contextvars.ContextVar[list[bool] | None] = contextvars.ContextVar(
     "active_render_degraded", default=None
 )
-
-
-def _encode_png_to_jpeg(png_bytes: bytes, quality: int) -> bytes:
-    """将无损 PNG 截图编码为 4:4:4 色度采样 JPEG，消除彩色细小文字色散。"""
-    with Image.open(io.BytesIO(png_bytes)) as img:
-        rgb = img.convert("RGB")
-        try:
-            rgb.info.clear()
-            buf = io.BytesIO()
-            rgb.save(
-                buf,
-                format="JPEG",
-                quality=quality,
-                subsampling=0,
-                optimize=True,
-            )
-            return buf.getvalue()
-        finally:
-            rgb.close()
-
-
-@dataclass
-class _CachedResource:
-    """远程渲染资源的缓存读取结果。
-
-    Attributes:
-        body: 资源响应体字节内容。
-        content_type: 响应的 MIME 类型。
-        cache_state: 缓存命中状态，用于调试和响应头标记。
-    """
-
-    body: bytes
-    content_type: str
-    cache_state: str
-
-
-@dataclass
-class _TrackedResource:
-    """模板渲染期间仍在进行的 Playwright 请求。"""
-
-    url: str
-    resource_type: str
-    started_at: float
-
-
-@dataclass
-class _FontRequests:
-    """字体响应返回前，保持路由可中止。"""
-
-    logger: logging.Logger
-    stopped: bool = False
-    pending: dict[Any, asyncio.Task[Any]] = field(default_factory=dict)
-
-    async def abort_pending(self) -> None:
-        """中止待完成的字体请求，并阻止后续字体获取。"""
-        self.stopped = True
-        pending = list(self.pending.items())
-        self.pending.clear()
-        for _, task in pending:
-            task.cancel()
-        await asyncio.gather(*(task for _, task in pending), return_exceptions=True)
-        results = await asyncio.gather(
-            *(route.abort() for route, _ in pending), return_exceptions=True
-        )
-        for result in results:
-            if isinstance(result, Exception):
-                self.logger.warning("Failed to abort font request: %s", safe_exception_for_log(result))
-
-
-def format_datetime(value: str | datetime | int | float | None) -> str:
-    """将日期时间转换为易读的显示格式。
-
-    支持：
-    - YYYY/MM/DD HH:MM:SS 格式的字符串（如 "2026/02/01 07:22:32"）
-    - RFC3339 字符串（如 "2026-02-01T07:22:32+08:00"）
-    - datetime 对象
-    - Unix 时间戳（int/float，不含 bool）
-    - None 或无效值（返回 "--"）
-    """
-    # 处理 None
-    if value is None:
-        return "--"
-
-    # 处理 datetime 对象
-    if isinstance(value, datetime):
-        return value.strftime("%Y-%m-%d %H:%M")
-
-    # 处理数字（时间戳），排除 bool（bool 是 int 的子类）
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        try:
-            dt = datetime.fromtimestamp(value)
-            return dt.strftime("%Y-%m-%d %H:%M")
-        except (ValueError, OSError):
-            return "--"
-
-    # 处理字符串
-    if isinstance(value, str):
-        if not value.strip():
-            return "--"
-        try:
-            # 优先解析 YYYY/MM/DD HH:MM:SS 格式
-            dt = datetime.strptime(value, "%Y/%m/%d %H:%M:%S")
-            return dt.strftime("%Y-%m-%d %H:%M")
-        except ValueError:
-            pass
-        try:
-            # 处理表示 UTC 时区的 'Z' 后缀
-            normalized = value.replace("Z", "+00:00") if value.endswith("Z") else value
-            dt = datetime.fromisoformat(normalized)
-            return dt.strftime("%Y-%m-%d %H:%M")
-        except (ValueError, TypeError):
-            return "--"
-
-    # 其他类型
-    return "--"
-
-
-def nl2br(value: str | None) -> Markup:
-    """将换行符转换为 HTML <br> 标签。
-
-    Args:
-        value: 含换行符的文本。
-
-    Returns:
-        含 <br> 标签的 Markup 对象，可安全输出为 HTML。
-    """
-    if not value:
-        return Markup("")
-    # 先转义 HTML 特殊字符，再将换行转为 <br>
-    escaped = escape(str(value))
-    return Markup(str(escaped).replace("\n", "<br>\n"))  # nosec B704 - 输入已转义
 
 
 class ImageRenderer:
@@ -931,14 +810,7 @@ class ImageRenderer:
 
     def _is_allowed_resource_url(self, url: str) -> bool:
         """判断渲染时是否允许访问该 HTTP(S) 资源主机。"""
-        parsed = urlparse(url)
-        if parsed.scheme.lower() not in {"http", "https"}:
-            return False
-        hostname = (parsed.hostname or "").lower()
-        return any(
-            hostname == allowed_host or hostname.endswith(f".{allowed_host}")
-            for allowed_host in self.render_config.allowed_resource_hosts
-        )
+        return is_allowed_resource_url(url, self.render_config.allowed_resource_hosts)
 
     def _log_blocked_resource(self, url: str, blocked_urls: set[str]) -> None:
         """同一渲染页面中，每个被拦截的资源 URL 只记录一次。"""
@@ -999,38 +871,11 @@ class ImageRenderer:
 
     def _content_negotiation_headers(self, request: Any) -> dict[str, str] | None:
         """选择影响 CDN 响应内容形式的安全浏览器请求头。"""
-        raw_headers = getattr(request, "headers", None)
-        if not isinstance(raw_headers, dict):
-            return None
-
-        normalized = {
-            str(key).lower(): str(value) for key, value in raw_headers.items()
-        }
-        selected = {
-            name: normalized[name]
-            for name in _CONTENT_NEGOTIATION_HEADERS
-            if normalized.get(name)
-        }
-        return selected or None
+        return content_negotiation_headers(request)
 
     def _should_cache_resource(self, url: str, resource_type: str) -> bool:
-        """判断远程资源是否应进入渲染资源缓存。
-
-        Args:
-            url: 资源请求 URL。
-            resource_type: Playwright 识别的资源类型。
-
-        Returns:
-            当资源类型和主机名都在缓存白名单内时返回 True，否则返回 False。
-        """
-        if resource_type not in _CACHEABLE_RESOURCE_TYPES:
-            return False
-        parsed = urlparse(url)
-        hostname = (parsed.hostname or "").lower()
-        return any(
-            hostname == suffix or hostname.endswith(f".{suffix}")
-            for suffix in _CACHEABLE_HOST_SUFFIXES
-        )
+        """判断远程资源是否应进入渲染资源缓存。"""
+        return should_cache_resource(url, resource_type)
 
     async def _get_remote_resource(
         self,
@@ -1220,124 +1065,34 @@ class ImageRenderer:
         max_size: int,
         explicit_stream_options: bool,
     ) -> tuple[str, bytes]:
-        """在指定客户端上流式下载远程资源并逐跳校验重定向与体积。"""
-        current_url = url
-        stream_kwargs: dict[str, Any] = {"headers": request_headers}
-        if explicit_stream_options:
-            stream_kwargs["timeout"] = httpx.Timeout(timeout)
-            stream_kwargs["follow_redirects"] = False
-        for redirect_count in range(redirect_limit + 1):
-            async with client.stream("GET", current_url, **stream_kwargs) as response:
-                location = response.headers.get("location")
-                if response.is_redirect and location:
-                    if redirect_count >= redirect_limit:
-                        self.logger.warning(
-                            "Render resource redirect limit exceeded: %s",
-                            self._sanitize_url_for_log(current_url),
-                        )
-                        raise RenderResourceRedirectError(
-                            "Render resource redirect limit exceeded"
-                        )
-                    next_url = urljoin(current_url, location)
-                    if not self._is_allowed_resource_url(next_url):
-                        self._log_blocked_resource(
-                            next_url,
-                            blocked_urls if blocked_urls is not None else set(),
-                        )
-                        raise RenderResourceRedirectError(
-                            "Render resource redirect target blocked"
-                        )
-                    current_url = next_url
-                    continue
-
-                response.raise_for_status()
-                content_type = response.headers.get(
-                    "content-type"
-                ) or self._guess_content_type(current_url)
-
-                content_length = response.headers.get("content-length")
-                if content_length is not None:
-                    try:
-                        length = int(content_length)
-                    except ValueError:
-                        pass  # content-length 非数值，改在流式传输过程中强制校验
-                    else:
-                        if length > max_size:
-                            raise ValueError(
-                                f"Remote resource too large: content-length {content_length} exceeds limit {max_size} bytes"
-                            )
-
-                chunks: list[bytes] = []
-                total_size = 0
-                async for chunk in response.aiter_bytes():
-                    total_size += len(chunk)
-                    if total_size > max_size:
-                        raise ValueError(
-                            f"Remote resource too large: exceeds limit {max_size} bytes"
-                        )
-                    chunks.append(chunk)
-                body = b"".join(chunks)
-                return content_type, body
-
-        raise RenderResourceRedirectError(
-            "Render resource redirect limit exceeded"
+        """委托流式下载并逐跳校验重定向与体积限制。"""
+        return await stream_remote_resource(
+            client,
+            url=url,
+            timeout=timeout,
+            request_headers=request_headers,
+            blocked_urls=blocked_urls,
+            redirect_limit=redirect_limit,
+            max_size=max_size,
+            explicit_stream_options=explicit_stream_options,
+            is_allowed_fn=self._is_allowed_resource_url,
+            log_blocked_fn=self._log_blocked_resource,
+            logger=self.logger,
         )
 
     def _cached_resource_headers(
         self, ttl: int, resource_type: str, content_type: str
     ) -> dict[str, str]:
-        """构造缓存资源响应头。
-
-        Args:
-            ttl: 浏览器端缓存有效期，单位为秒。
-            resource_type: Playwright 识别的资源类型。
-            content_type: 资源 Content-Type。
-
-        Returns:
-            响应头字典；字体资源会额外允许跨域访问。
-        """
-        headers = {"Cache-Control": f"public, max-age={ttl}"}
-        content_type_lower = content_type.lower()
-        if resource_type == "font" or content_type_lower.startswith("font/"):
-            headers["Access-Control-Allow-Origin"] = "*"
-        return headers
+        """构造缓存资源响应头。"""
+        return cached_resource_headers(ttl, resource_type, content_type)
 
     def _read_cached_resource_body(self, body_path: Path) -> bytes | None:
-        """读取缓存资源正文。
-
-        Args:
-            body_path: 缓存正文文件路径。
-
-        Returns:
-            文件字节内容；读取失败时返回 None。
-        """
-        try:
-            return body_path.read_bytes()
-        except OSError:
-            return None
+        """读取缓存资源正文。"""
+        return read_cached_resource_body(body_path)
 
     def _read_cached_resource_meta(self, meta_path: Path) -> dict[str, Any] | None:
-        """读取并校验缓存资源元数据。
-
-        Args:
-            meta_path: 缓存元数据文件路径。
-
-        Returns:
-            规范化后的元数据字典；文件缺失、格式非法或字段不完整时返回 None。
-        """
-        try:
-            data = json.loads(meta_path.read_text(encoding="utf-8"))
-            if (
-                not isinstance(data, dict)
-                or "url" not in data
-                or "content_type" not in data
-                or "fetched_at" not in data
-            ):
-                return None
-            data["fetched_at"] = float(data["fetched_at"])
-            return data
-        except (OSError, ValueError, json.JSONDecodeError):
-            return None
+        """读取并校验缓存资源元数据。"""
+        return read_cached_resource_meta(meta_path)
 
     def _write_cached_resource(
         self,
@@ -1348,153 +1103,33 @@ class ImageRenderer:
         body: bytes,
         fetched_at: float,
     ) -> None:
-        """原子写入远程资源缓存正文和元数据。
-
-        Args:
-            body_path: 缓存正文目标路径。
-            meta_path: 缓存元数据目标路径。
-            url: 远程资源 URL。
-            content_type: 资源 Content-Type。
-            body: 资源字节内容。
-            fetched_at: 资源获取时间戳。
-
-        Side Effects:
-            在资源缓存目录创建临时文件并替换目标缓存文件；写入失败时记录警告日志。
-        """
-        try:
-            # 原子写入正文文件
-            body_tmp = tempfile.NamedTemporaryFile(
-                dir=self.resource_cache_dir, suffix=".body.tmp", delete=False
-            )
-            try:
-                body_tmp.write(body)
-                body_tmp.flush()
-                os.fsync(body_tmp.fileno())
-                body_tmp.close()
-                set_output_permissions(body_tmp.name)
-                os.replace(body_tmp.name, str(body_path))
-            except BaseException:
-                body_tmp.close()
-                os.unlink(body_tmp.name)
-                raise
-
-            # 原子写入元数据文件（JSON 格式）
-            meta_data = {
-                "url": url,
-                "content_type": content_type,
-                "fetched_at": fetched_at,
-                "stored_at": datetime.now(timezone.utc).isoformat(),
-                "size": len(body),
-            }
-            meta_tmp = tempfile.NamedTemporaryFile(
-                dir=self.resource_cache_dir,
-                suffix=".meta.tmp",
-                delete=False,
-                mode="w",
-                encoding="utf-8",
-            )
-            try:
-                meta_tmp.write(json.dumps(meta_data, ensure_ascii=False))
-                meta_tmp.flush()
-                os.fsync(meta_tmp.fileno())
-                meta_tmp.close()
-                set_output_permissions(meta_tmp.name)
-                os.replace(meta_tmp.name, str(meta_path))
-            except BaseException:
-                meta_tmp.close()
-                os.unlink(meta_tmp.name)
-                raise
-        except OSError as e:
-            self.logger.warning(
-                "Failed to write render resource cache for %s: %s",
-                self._sanitize_url_for_log(url),
-                e,
-            )
+        """原子写入远程资源缓存正文和元数据。"""
+        write_cached_resource(
+            self.resource_cache_dir,
+            body_path,
+            meta_path,
+            url,
+            content_type,
+            body,
+            fetched_at,
+            self.logger,
+        )
 
     def _rewrite_css_urls(self, body: bytes, base_url: str, content_type: str) -> bytes:
-        """将 CSS 中的相对 url() 地址改写为绝对地址。
-
-        Args:
-            body: 资源字节内容。
-            base_url: 用于解析相对路径的原始 CSS URL。
-            content_type: 资源 Content-Type。
-
-        Returns:
-            改写后的 CSS 字节内容；非 CSS 或无法按 UTF-8 解码时返回原始内容。
-        """
-        if "css" not in content_type.lower():
-            return body
-        try:
-            css = body.decode("utf-8")
-        except UnicodeDecodeError:
-            return body
-
-        def rewrite_match(match: Any) -> str:
-            """改写单个 CSS url() 匹配项。
-
-            Args:
-                match: 正则匹配对象，包含 url() 的前缀、原始地址和后缀。
-
-            Returns:
-                原始匹配文本或包含绝对地址的新 url() 文本。
-            """
-            prefix = match.group(1)
-            raw_url = match.group(2).strip()
-            suffix = match.group(3)
-            if raw_url.startswith(("data:", "http://", "https://")):
-                return match.group(0)
-            return f"{prefix}{urljoin(base_url, raw_url)}{suffix}"
-
-        rewritten = re.sub(
-            r"(url\(\s*['\"]?)([^)'\"\s]+?)(['\"]?\s*\))", rewrite_match, css
-        )
-        return rewritten.encode("utf-8")
+        """将 CSS 中的相对 url() 地址改写为绝对地址。"""
+        return rewrite_css_urls(body, base_url, content_type)
 
     def _guess_content_type(self, url: str) -> str:
-        """根据 URL 路径推断远程资源 Content-Type。
-
-        Args:
-            url: 远程资源 URL。
-
-        Returns:
-            推断出的 Content-Type；无法识别时返回 application/octet-stream。
-        """
-        path = urlparse(url).path.lower()
-        if path.endswith(".css") or "fonts.googleapis" in url:
-            return "text/css; charset=utf-8"
-        if path.endswith(".woff2"):
-            return "font/woff2"
-        if path.endswith(".woff"):
-            return "font/woff"
-        if path.endswith(".ttf"):
-            return "font/ttf"
-        return "application/octet-stream"
+        """根据 URL 路径推断远程资源 Content-Type。"""
+        return guess_content_type(url)
 
     def _sanitize_url_for_log(self, url: str) -> str:
-        """生成适合日志输出的 URL 摘要。
-
-        Args:
-            url: 原始 URL。
-
-        Returns:
-            仅包含主机名和路径的字符串，避免记录查询参数。
-        """
-        parsed = urlparse(url)
-        hostname = parsed.hostname or "unknown"
-        path = parsed.path or "/"
-        return f"{hostname}{path}"
+        """生成适合日志输出的 URL 摘要。"""
+        return sanitize_url_for_log(url)
 
     def _resource_url_for_log(self, url: str) -> str:
         """格式化渲染资源 URL，保留字体 CSS 查询参数以便诊断。"""
-        parsed = urlparse(url)
-        sanitized = self._sanitize_url_for_log(url)
-        hostname = (parsed.hostname or "").lower()
-        if parsed.query and any(
-            hostname == suffix or hostname.endswith(f".{suffix}")
-            for suffix in _CACHEABLE_HOST_SUFFIXES
-        ):
-            return f"{sanitized}?{parsed.query[:240]}"
-        return sanitized
+        return resource_url_for_log(url)
 
     def _generate_filename(
         self, template_name: str, now: datetime | None = None
@@ -1549,3 +1184,21 @@ class ImageRenderer:
             raise RenderError(
                 message=f"Failed to write file {filename}: {e}",
             ) from e
+
+
+__all__ = [
+    "ImageRenderer",
+    "_CACHEABLE_HOST_SUFFIXES",
+    "_CACHEABLE_RESOURCE_TYPES",
+    "_CONTENT_NEGOTIATION_HEADERS",
+    "_LOCAL_FONT_HOST",
+    "_LOCAL_FONT_PATH",
+    "_PNG_MAGIC",
+    "_CachedResource",
+    "_FontRequests",
+    "_TrackedResource",
+    "_active_render_degraded",
+    "_encode_png_to_jpeg",
+    "format_datetime",
+    "nl2br",
+]

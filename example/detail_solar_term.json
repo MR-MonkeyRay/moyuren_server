@@ -43,6 +43,7 @@
     "days_left": 2,
     "is_weekend": false
   },
+  "payday": null,
   "solar_term": {
     "name": "立春",
     "name_en": "Start of Spring",
@@ -51,8 +52,17 @@
     "is_today": true
   },
   "guide": {
-    "yi": ["祈福", "开市", "纳财", "出行"],
-    "ji": ["动土", "安葬", "破土"]
+    "yi": [
+      "祈福",
+      "开市",
+      "纳财",
+      "出行"
+    ],
+    "ji": [
+      "动土",
+      "安葬",
+      "破土"
+    ]
   },
   "news_list": [
     "今日立春，万物复苏，春回大地",
@@ -61,7 +71,7 @@
   ],
   "news_meta": {
     "date": "2026-02-04",
-    "updated": "2026/02/04 06:30 UTC+08",
+    "updated": "2026-02-04T06:30:00+08:00",
     "updated_at": 1770157800000
   },
   "holidays": [
@@ -111,13 +121,29 @@
     ],
     "updated": "2026-02-04 10:30",
     "updated_at": 1770172200000,
-    "trading_day": { "A": true, "HK": true, "US": true },
+    "trading_day": {
+      "A": true,
+      "HK": true,
+      "US": true
+    },
     "is_stale": false
   },
   "gold_price": {
     "today_price": "784.20",
     "sell_price": "778.00",
     "unit": "元/克"
+  },
+  "daily_english": {
+    "word": "resilient",
+    "phonetic": "/rɪˈzɪliənt/",
+    "translation": "有弹性的；能迅速恢复的",
+    "definition": "able to recover quickly after something unpleasant",
+    "collins": 3,
+    "oxford": true,
+    "tag": [
+      "cet6",
+      "ielts"
+    ]
   },
   "is_stale": false,
   "source_date": "2026-02-04"

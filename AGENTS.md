@@ -33,7 +33,7 @@
 
 ```bash
 ruff check app tests scripts
-mypy app
+mypy app scripts
 coverage run -m pytest -m "not e2e" --tb=short
 coverage report --fail-under=75
 ```

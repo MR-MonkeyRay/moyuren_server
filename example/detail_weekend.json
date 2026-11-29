@@ -43,6 +43,7 @@
     "days_left": 0,
     "is_weekend": true
   },
+  "payday": null,
   "solar_term": {
     "name": "雨水",
     "name_en": "Rain Water",
@@ -51,8 +52,17 @@
     "is_today": false
   },
   "guide": {
-    "yi": ["休息", "出游", "访友", "娱乐"],
-    "ji": ["加班", "熬夜", "焦虑"]
+    "yi": [
+      "休息",
+      "出游",
+      "访友",
+      "娱乐"
+    ],
+    "ji": [
+      "加班",
+      "熬夜",
+      "焦虑"
+    ]
   },
   "news_list": [
     "春节临近，全国各地迎来返乡高峰",
@@ -61,7 +71,7 @@
   ],
   "news_meta": {
     "date": "2026-02-07",
-    "updated": "2026/02/07 06:30 UTC+08",
+    "updated": "2026-02-07T06:30:00+08:00",
     "updated_at": 1770417000000
   },
   "holidays": [
@@ -91,13 +101,29 @@
     ],
     "updated": "2026-02-06 15:00",
     "updated_at": 1770361200000,
-    "trading_day": { "A": false, "HK": false, "US": false },
+    "trading_day": {
+      "A": false,
+      "HK": false,
+      "US": false
+    },
     "is_stale": true
   },
   "gold_price": {
     "today_price": "788.60",
     "sell_price": "781.90",
     "unit": "元/克"
+  },
+  "daily_english": {
+    "word": "resilient",
+    "phonetic": "/rɪˈzɪliənt/",
+    "translation": "有弹性的；能迅速恢复的",
+    "definition": "able to recover quickly after something unpleasant",
+    "collins": 3,
+    "oxford": true,
+    "tag": [
+      "cet6",
+      "ielts"
+    ]
   },
   "is_stale": false,
   "source_date": "2026-02-07"

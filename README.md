@@ -7,7 +7,7 @@
 ## 功能
 
 - **生成与渲染**：定时（daily/hourly）及按需生成，多模板自动发现与热加载，Playwright 渲染；支持 JPEG、WebP 和缩小变体，部分模板或变体失败不影响其他结果。
-- **日历与倒计时**：农历、节气、节日、调休感知的休息日与下班倒计时，以及周/月/年进度；内置本地字体与节日/四季主题。
+- **日历与倒计时**：农历、节气、节日、调休感知的休息日、下班倒计时与可选发薪日倒计时，以及周/月/年进度；内置本地字体与节日/四季主题。
 - **每日内容**：新闻、趣味文案、疯狂星期四、大盘指数、金价和英语单词，数据源见下表。
 - **缓存与容错**：日级缓存、股票短时缓存、后台预热、公共实例切换、过期缓存降级及自动清理；图片与详情 JSON 标记数据新鲜度。
 - **访问与发布**：多格式 API、静态文件、RSS 订阅，以及 [Cloudflare Pages 静态发布](#静态发布)。
@@ -76,7 +76,7 @@ sudo chown -R 1000:1000 cache logs
 ```bash
 pip install -r requirements.txt -r requirements-dev.txt
 ruff check app tests scripts
-mypy app
+mypy app scripts
 coverage run -m pytest -m "not e2e" --tb=short
 coverage report --fail-under=75
 ```
@@ -87,9 +87,9 @@ coverage report --fail-under=75
 | ---- | ---- | ---- |
 | GET/HEAD | `/healthz` | 健康检查 |
 | GET/HEAD | `/readyz` | 就绪检查（启动进度、当天数据与浏览器状态） |
-| GET | `/metrics` | Prometheus 文本指标（`metrics.enabled=true` 时可用，否则 404） |
+| GET | `/metrics` | Prometheus 文本指标（`metrics.enabled=true` 时可用；配置 `metrics.auth_token` 时要求 Bearer 鉴权） |
 | GET | `/docs`、`/redoc`、`/openapi.json` | Swagger UI、ReDoc 与 OpenAPI 描述（`/metrics` 不包含在内） |
-| GET | `/api/v1/moyuren` | 统一端点：元信息、详情、文本、Markdown、图片文件与图片 URL；详情含数据新鲜度 |
+| GET/HEAD | `/api/v1/moyuren` | 统一端点：元信息、详情、文本、Markdown、图片文件与图片 URL；详情含数据新鲜度 |
 | GET/HEAD | `/api/v1/feed.xml` | 最近每日图片的 RSS 2.0 订阅源（`feed.enabled=true` 时可用） |
 | GET | `/api/v1/templates` | 获取支持的模板列表 |
 | POST | `/api/v1/ops/generate` | 手动触发图片生成（需鉴权） |
@@ -171,7 +171,7 @@ GitHub Actions 每 30 分钟生成静态产物并推送到 [moyuren-pages](https
 
 **HTTP 缓存**：
 
-- 历史日期：`public, max-age=31536000, immutable`；当天：`public, max-age=300, must-revalidate`，支持 `ETag`、`Last-Modified` 与 `304`。
+- 历史日期：`public, max-age=31536000, immutable`；当天：`public, max-age=300, must-revalidate`。两者均返回 `ETag`、`Last-Modified` 并支持条件请求 `304`。
 - 当天 `If-None-Match` 支持列表、`*` 和弱验证器，优先于 `If-Modified-Since`；时间按秒比较。
 - 图片/URL 的 ETag 区分格式、最终宽度和文件名；仅带 `If-Modified-Since` 时返回 200，避免不同变体误命中，请用 ETag 校验。
 
@@ -189,7 +189,7 @@ GitHub Actions 每 30 分钟生成静态产物并推送到 [moyuren-pages](https
 }
 ```
 
-**详细响应**（`encode=json&detail=true`）增加日历、新闻、假日、趣味内容、KFC、股票、金价及新鲜度字段，完整定义见 [MoyurenDetailResponse](app/models/schemas.py)。`gold_price` 为 `{today_price,sell_price,unit}` 或 `null`；股票行情全部获取失败时 `stock_indices.is_data_missing` 为 `true`（返回占位数据）。`daily_english`、`theme`、`next_rest_day`、`off_work` 不在详情输出中。
+**详细响应**（`encode=json&detail=true`）增加日历、新闻、假日、趣味内容、KFC、股票、金价及新鲜度字段，完整定义见 [MoyurenDetailResponse](app/models/schemas.py)。`gold_price` 为 `{today_price,sell_price,unit}` 或 `null`；股票行情全部获取失败时 `stock_indices.is_data_missing` 为 `true`（返回占位数据）。详情同时包含 `daily_english`（每日英语对象或 `null`）与 `payday`（发薪日倒计时对象或未启用时的 `null`）；`theme`、`next_rest_day`、`off_work` 仅用于模板渲染上下文。
 
 - `is_stale`：已知新闻日期非生成业务日期，或任一源使用过期缓存；股票旧缓存计入，完全失败的占位数据不计入。
 - `source_date`：新闻日期（`YYYY-MM-DD`），未知为 `null`。旧文件默认 `is_stale=false`、`source_date=null`。
@@ -200,7 +200,7 @@ GitHub Actions 每 30 分钟生成静态产物并推送到 [moyuren-pages](https
 <details>
 <summary>GET /api/v1/templates - 模板列表</summary>
 
-返回模板名称、描述、当天图片 URL 和 `show_daily_english`。
+返回模板名称、描述、当天图片 URL、`show_daily_english` 和 `show_news`。
 
 无查询参数，缓存为 `public, max-age=300, must-revalidate`。`image` 取当天 JSON 映射，无映射为 `null`，不查文件或补图；`show_daily_english` 来自模板元数据，默认 `true`（主模板为 `false`）。`description` 的发现规则见配置表，模板热加载见[添加新模板](#添加新模板)。
 
@@ -261,6 +261,7 @@ curl -X POST http://localhost:8000/api/v1/ops/templates/preview \
 | 500 | `RENDER_3003` | 原图无法读取尺寸 |
 | 500 | `GENERATION_5001` | 图片生成或预览失败 |
 | 500 | `OPS_8001` | 缓存清理失败 |
+| 500 | `INTERNAL_9001` | 未捕获的服务端内部异常 |
 | 503 | `GENERATION_5002` | 生成或预览繁忙；Retry-After 为图片 API 5 秒、Ops 生成 10 秒、预览 2 秒 |
 
 </details>
@@ -292,6 +293,7 @@ curl -X POST http://localhost:8000/api/v1/ops/templates/preview \
 | `ops.api_key` | `""` | `MOYUREN_OPS_API_KEY` | 留空则禁用 ops 端点，处理器鉴权返回 401 |
 | `ops.preview_wait_timeout_sec` | `2.0` | `MOYUREN_OPS_PREVIEW_WAIT_TIMEOUT_SEC` | 有限正数，预览并发锁等待秒数 |
 | `metrics.enabled` | `false` | `MOYUREN_METRICS_ENABLED` | 是否提供 `/metrics`；指标记录始终开启 |
+| `metrics.auth_token` | `""` | `MOYUREN_METRICS_AUTH_TOKEN` | 非空时 `/metrics` 要求 `Authorization: Bearer <token>` |
 | `feed.enabled` | `true` | `MOYUREN_FEED_ENABLED` | 是否提供 RSS；关闭时 404 |
 | `feed.max_items` | `7` | `MOYUREN_FEED_MAX_ITEMS` | RSS 条目上限，1–60 |
 | `notify.enabled` | `false` | `MOYUREN_NOTIFY_ENABLED` | 启用通知；还需非空 webhooks 才创建通知服务 |
@@ -322,6 +324,7 @@ curl -X POST http://localhost:8000/api/v1/ops/templates/preview \
 | --- | --- | --- |
 | `device_scale_factor` | `3` | 正整数，设备缩放因子 |
 | `jpeg_quality` | `100` | JPEG 质量，1–100 |
+| `max_concurrent_renders` | `2` | 整数 1–8，单次生成多模板时的并发渲染上限 |
 | `output_formats` | `["jpeg"]` | jpeg / webp，不重复且必须包含 jpeg |
 | `output_widths` | `[]` | 不重复的正整数，最终绝对像素宽度；只生成小于原图的宽度 |
 | `webp_quality` | `85` | 整数，1–100 |
@@ -329,6 +332,9 @@ curl -X POST http://localhost:8000/api/v1/ops/templates/preview \
 | `local_fonts_dir` | `templates/fonts` | 本地字体目录，相对进程工作目录 |
 | `remote_font_fallback` | `true` | 是否启用 Google Fonts 缺字回退 |
 | `work_end_time` | `"18:00"` | 业务时区下班时间，严格 HH:MM |
+| `payday.enabled` | `false` | 可选发薪日倒计时开关 |
+| `payday.day_of_month` | `15` | 整数 1–31；短月自动钳位至当月最后一天 |
+| `payday.shift_weekend` | `"before"` | `before`（遇周末提前至周五）/ `after`（顺延至周一）/ `none` |
 | `remote_resource_cache_enabled` | `true` | 远程资源磁盘缓存开关 |
 | `remote_resource_cache_ttl_sec` | `604800` | 缓存 TTL 秒数，1–31536000 |
 | `remote_resource_timeout_sec` | `5.0` | 远程请求超时秒数，>0 且 ≤60 |
@@ -391,7 +397,7 @@ Webhook 子字段均经 `MOYUREN_NOTIFY_WEBHOOKS` JSON 列表设置：
 | `viewport` | 必填对象 | width / height 缺省分别为 794 / 1123 |
 | `viewport.width` / `viewport.height` | `794` / `1123` | 正整数，`moyuren:viewport-width` / `moyuren:viewport-height` |
 | `device_scale_factor` / `jpeg_quality` | 均为 `null` | `moyuren:device-scale-factor` / `moyuren:jpeg-quality`；发现时无 meta 则继承全局值 |
-| `show_kfc` / `show_stock` / `show_daily_english` | 均为 `true` | `moyuren:show-kfc` / `moyuren:show-stock` / `moyuren:show-daily-english`；仅接受 true / false，大小写不敏感 |
+| `show_kfc` / `show_stock` / `show_daily_english` / `show_news` | 均为 `true` | `moyuren:show-kfc` / `moyuren:show-stock` / `moyuren:show-daily-english` / `moyuren:show-news`；仅接受 true / false，大小写不敏感 |
 
 #### 资源与实例白名单
 
@@ -482,6 +488,14 @@ uvicorn app.main:app --reload
 使用 Jinja2，变量参考内置模板，meta 字段见配置表；通过 Ops 预览的 `sample` 模式调试，无需生成正式图片。
 
 默认热加载：模板列表、生成和预览每隔 `hot_reload_interval_sec`（默认 5 秒）检查文件名、纳秒 mtime 与大小，变化后重新发现，失败保留上一份列表；Jinja2 下次渲染读取新内容。关闭 `hot_reload` 仅固定发现列表。开发时须绕过模板列表的客户端缓存查看更新。
+
+### 字体许可与重建
+
+`templates/fonts/` 下的本地 WOFF2 子集字体均采用 SIL Open Font License 1.1（许可证全文见 `templates/fonts/licenses/`）。当模板新增静态文案或需更新子集字符范围时，可在安装开发依赖（含 `fonttools[woff]`）后执行：
+
+```bash
+python scripts/build_fonts.py
+```
 
 ## 许可证
 
