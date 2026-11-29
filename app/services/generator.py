@@ -92,7 +92,9 @@ def _read_latest_filename(data_file: Path, template_name: str | None = None) -> 
         return None
 
 
-async def _fetch_all_data_parallel(app: FastAPI, logger: logging.Logger) -> dict[str, Any]:
+async def _fetch_all_data_parallel(
+    app: FastAPI, logger: logging.Logger, now: datetime | None = None
+) -> dict[str, Any]:
     """并行获取所有数据源。
 
     使用 asyncio.gather 并发获取多个来源的数据，显著缩短串行获取所需的总时间。
@@ -114,9 +116,14 @@ async def _fetch_all_data_parallel(app: FastAPI, logger: logging.Logger) -> dict
     daily_english_service = services.daily_english_service
     stale_sources: list[str] = []
 
+    target_date = now.date() if now is not None else None
+
     async def get_cached_data(service: DailyCache[Any]) -> Any:
-        """在其他调用方更新降级状态之前记录该状态。"""
-        data = await service.get()
+        """基于同一业务日期快照读取缓存，并在其他调用方更新前记录降级状态。"""
+        if target_date is not None and isinstance(service, DailyCache):
+            data = await service.get(target_date=target_date)
+        else:
+            data = await service.get()
         if data is not None and getattr(service, "last_outcome", None) == "stale":
             stale_sources.append(service.namespace)
         return data
@@ -211,7 +218,11 @@ async def _fetch_all_data_parallel(app: FastAPI, logger: logging.Logger) -> dict
         if not stock_index_service:
             return None
         try:
-            data = await stock_index_service.fetch_indices()
+            data = (
+                await stock_index_service.fetch_indices(now=now)
+                if now is not None
+                else await stock_index_service.fetch_indices()
+            )
             # 失败占位数据同样带 is_stale，但已在模板中显示"数据更新失败"，不算缓存降级
             if data.get("is_stale") and not data.get("is_data_missing"):
                 stale_sources.append("stock_index")
@@ -552,7 +563,7 @@ class ImageGenerator:
                 logger.info("Starting image generation for %d template(s)...", len(templates_to_render))
 
                 # 1. 并行获取所有数据源（使用缓存服务）
-                raw_data = await _fetch_all_data_parallel(app, logger)
+                raw_data = await _fetch_all_data_parallel(app, logger, now=now)
 
                 # 2. 计算模板上下文（所有模板共用一次计算结果）
                 template_data = services.data_computer.compute(raw_data, now=now)

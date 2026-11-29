@@ -71,7 +71,7 @@ class DataFetcher:
             http_client=http_client,
         )
 
-    async def fetch(self) -> dict[str, Any] | None:
+    async def fetch(self, target_date: date | None = None) -> dict[str, Any] | None:
         """从新闻源获取数据。
 
         依次尝试主源、公共实例（智能切换），最后回退到 60s 静态镜像，
@@ -82,9 +82,9 @@ class DataFetcher:
         """
         try:
             if self._client is not None:
-                return await self._fetch_with_fallbacks(self._client)
+                return await self._fetch_with_fallbacks(self._client, target_date=target_date)
             async with create_async_client(proxy_url=self._proxy_url) as client:
-                return await self._fetch_with_fallbacks(client)
+                return await self._fetch_with_fallbacks(client, target_date=target_date)
         except httpx.RequestError as e:
             self.logger.warning(
                 "News fetch request failed: %s",
@@ -93,7 +93,7 @@ class DataFetcher:
             return None
 
     async def _fetch_with_fallbacks(
-        self, client: httpx.AsyncClient
+        self, client: httpx.AsyncClient, target_date: date | None = None
     ) -> dict[str, Any] | None:
         """依次尝试 API 端点与静态镜像。
 
@@ -116,7 +116,7 @@ class DataFetcher:
         self.logger.warning(
             "All news endpoints unavailable for %s, trying static mirror", self.source.type
         )
-        return await self._fetch_static_with_client(client)
+        return await self._fetch_static_with_client(client, target_date=target_date)
 
     @staticmethod
     def _parse_news_response(data: Any) -> dict[str, Any] | None:
@@ -156,7 +156,7 @@ class DataFetcher:
         return urls
 
     async def _fetch_static_with_client(
-        self, client: httpx.AsyncClient
+        self, client: httpx.AsyncClient, target_date: date | None = None
     ) -> dict[str, Any] | None:
         """按日期倒序尝试静态镜像，返回首个成功结果（包装为主源信封格式）。
 
@@ -167,8 +167,11 @@ class DataFetcher:
             包装为 ``{"code": 200, "message": "success", "data": ...}`` 的字典；
             所有镜像均失败时返回 None。
         """
-        provider = self._date_provider or today_business
-        today = provider()
+        if target_date is not None:
+            today = target_date
+        else:
+            provider = self._date_provider or today_business
+            today = provider()
 
         for target_date in (today, today - timedelta(days=1)):
             for url in self._build_static_urls(target_date):
@@ -308,7 +311,9 @@ class CachedDataFetcher(DailyCache[dict[str, Any]]):
             self.logger.error("Failed to fetch data: %s", e)
             return None
 
-    async def get(self, force_refresh: bool = False) -> dict[str, Any] | None:
+    async def get(
+        self, force_refresh: bool = False, *, target_date: date | None = None
+    ) -> dict[str, Any] | None:
         """获取数据（新闻日期感知版本）。
 
         逻辑:
@@ -330,9 +335,22 @@ class CachedDataFetcher(DailyCache[dict[str, Any]]):
         from app.services.calendar import today_business
 
         async with self._get_lock:
-            # 获取今天的 date 对象
-            provider = self._date_provider or today_business
-            today = provider()
+            self._active_target_date = target_date
+            try:
+                return await self._get_news_locked(force_refresh, target_date, today_business)
+            finally:
+                self._active_target_date = None
+
+    async def _get_news_locked(
+        self,
+        force_refresh: bool,
+        target_date: date | None,
+        default_date_provider: Callable[[], date],
+    ) -> dict[str, Any] | None:
+        """在锁内基于统一日期快照执行新闻缓存校验与刷新。"""
+        if True:
+            provider = self._date_provider or default_date_provider
+            today = target_date if target_date is not None else provider()
 
             # 1. 强制刷新模式
             if force_refresh:

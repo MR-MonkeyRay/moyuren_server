@@ -844,6 +844,72 @@ class TestFetchAllDataParallel:
         assert result == {"holidays": [], "make_up_workdays": [], "fun_content": None, "kfc_copy": None, "stock_indices": None, "gold_price": None, "daily_english": None, "stale_sources": []}
 
 
+
+    @pytest.mark.asyncio
+    async def test_threads_business_snapshot_across_midnight_to_daily_caches_and_stocks(
+        self, tmp_path: Path
+    ) -> None:
+        """验证跨午夜生成时，KFC、趣味内容与股票指数均统一使用启动时刻的业务快照而非午夜后的系统时钟。"""
+        from datetime import date
+        from app.core.config import CrazyThursdaySource, FunContentEndpoint, FunContentSource
+        from app.services.fun_content import CachedFunContentService
+        from app.services.generator import _fetch_all_data_parallel
+        from app.services.kfc import CachedKfcService
+
+        logger = logging.getLogger("test.snapshot")
+        kfc_service = CachedKfcService(
+            CrazyThursdaySource(url="https://api.example.com/kfc", timeout_sec=5),
+            logger,
+            tmp_path,
+        )
+        kfc_service._service.fetch_kfc_copy = AsyncMock(return_value="周四快照文案")  # type: ignore[method-assign]
+
+        fun_service = CachedFunContentService(
+            FunContentSource(
+                timeout_sec=5,
+                endpoints=[
+                    FunContentEndpoint(
+                        name="hitokoto",
+                        url="https://api.example.com/hitokoto",
+                        data_path="data.hitokoto",
+                        display_title="一言",
+                    )
+                ],
+            ),
+            logger,
+            tmp_path,
+        )
+        seen_fun_dates: list[date] = []
+
+        async def _fake_fun(d: date) -> dict[str, str]:
+            seen_fun_dates.append(d)
+            return {"title": "一言", "content": "快照句子", "type": "hitokoto"}
+
+        fun_service._service.fetch_content = _fake_fun  # type: ignore[method-assign]
+        stock_mock = SimpleNamespace(fetch_indices=AsyncMock(return_value={"items": []}))
+
+        snapshot = datetime(2026, 2, 5, 23, 59, 59, tzinfo=ZoneInfo("Asia/Shanghai"))
+        app = MagicMock()
+        app.state.services = _build_services(
+            data_fetcher=None,
+            holiday_service=None,
+            fun_content_service=fun_service,
+            kfc_service=kfc_service,
+            stock_index_service=stock_mock,
+            gold_price_service=None,
+            daily_english_service=None,
+        )
+
+        with freeze_time("2026-02-06T00:00:05+08:00"):
+            result = await _fetch_all_data_parallel(app, logger, now=snapshot)
+
+        assert result["kfc_copy"] == "周四快照文案"
+        assert seen_fun_dates == [date(2026, 2, 5)]
+        stock_mock.fetch_indices.assert_awaited_once_with(now=snapshot)
+        assert json.loads((tmp_path / "kfc.json").read_text(encoding="utf-8"))["date"] == "2026-02-05"
+        assert json.loads((tmp_path / "fun_content.json").read_text(encoding="utf-8"))["date"] == "2026-02-05"
+
+
 class TestScheduleCacheCleanup:
     """测试 _schedule_cache_cleanup 函数。"""
 

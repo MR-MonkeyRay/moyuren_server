@@ -191,7 +191,7 @@ class CachedFunContentService(DailyCache[dict[str, str]]):
             instances: 全局 60s 公共实例配置；主源不可用时按健康度切换
             http_client: 可选外部 HTTP 客户端；由调用方管理生命周期
         """
-        super().__init__("fun_content", cache_dir, logger)
+        super().__init__("fun_content", cache_dir, logger, date_provider=lambda: today_business())
         self._proxy_url = proxy_url
         self._service = FunContentService(
             config,
@@ -225,7 +225,8 @@ class CachedFunContentService(DailyCache[dict[str, str]]):
             趣味内容字典（包含 title、content 和 type），如果获取失败返回 None
         """
         try:
-            return await self._service.fetch_content(today_business())
+            effective_date = self._active_target_date if self._active_target_date is not None else today_business()
+            return await self._service.fetch_content(effective_date)
         except Exception as e:
             self.logger.error(
                 "Failed to fetch fun content: %s",

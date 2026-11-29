@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import date
 import contextlib
 import hashlib
 import logging
@@ -874,7 +875,7 @@ class DailyEnglishService:
             )
             return None
 
-    async def fetch_daily_word(self) -> WordInfo | None:
+    async def fetch_daily_word(self, target_date: date | None = None) -> WordInfo | None:
         """获取当天展示用单词信息。
 
         Returns:
@@ -906,7 +907,7 @@ class DailyEnglishService:
         if api_failures >= self._config.api_failure_threshold:
             pick_random = getattr(self._backend, "pick_random", None)
             if callable(pick_random):
-                seed = int(today_business().strftime("%Y%m%d"))
+                seed = int((target_date or today_business()).strftime("%Y%m%d"))
                 word = await pick_random(
                     seed=seed, difficulty_range=self._difficulty_range_tuple()
                 )
@@ -970,7 +971,7 @@ class CachedDailyEnglishService(DailyCache[dict]):
             self.logger.warning(
                 "Dict backend not ready: %s", safe_exception_for_log(e, self._proxy_url)
             )
-        result = await self._service.fetch_daily_word()
+        result = await self._service.fetch_daily_word(target_date=self._active_target_date)
         return dict(result) if result else None
 
     async def close(self) -> None:

@@ -195,7 +195,10 @@ class HolidayService:
         return urls
 
     def _get_today(self) -> date:
-        """获取业务时区的今天日期"""
+        """获取业务时区的今天日期（若绑定了单次快照则优先返回快照日期）。"""
+        override = getattr(self, "_target_date_override", None)
+        if isinstance(override, date):
+            return override
         return datetime.now(get_business_timezone()).date()
 
     def _get_ttl(self, year: int) -> int | None:
@@ -238,12 +241,22 @@ class HolidayService:
             )
             return False
 
-    async def fetch_holidays(self) -> list[dict[str, Any]] | None:
+    async def fetch_holidays(
+        self, target_date: date | None = None
+    ) -> list[dict[str, Any]] | None:
         """获取去年、今年和明年的节假日数据，合并处理后返回。
 
         Returns:
             至少一年获取成功时返回合并列表（可为空），全部失败时返回 None。
         """
+        self._target_date_override = target_date
+        try:
+            return await self._fetch_holidays_impl()
+        finally:
+            self._target_date_override = None
+
+    async def _fetch_holidays_impl(self) -> list[dict[str, Any]] | None:
+        """在可选日期快照下执行多年份节假日拉取与合并。"""
         today = self._get_today()
         self.make_up_workdays = []
         current_year = today.year
@@ -562,7 +575,7 @@ class CachedHolidayService(DailyCache[dict[str, Any]]):
         data = super().load_cache()
         if not isinstance(data, dict) or not isinstance(data.get("holidays"), list):
             return None
-        today = self._service._get_today()
+        today = self._active_target_date or self._service._get_today()
         make_up_workdays = _future_make_up_workdays(
             data.get("make_up_workdays"), today
         )
@@ -580,7 +593,7 @@ class CachedHolidayService(DailyCache[dict[str, Any]]):
             节假日列表与补班日期，如果获取失败返回 None
         """
         try:
-            holidays = await self._service.fetch_holidays()
+            holidays = await self._service.fetch_holidays(target_date=self._active_target_date)
             if holidays is None:
                 return None
             return {

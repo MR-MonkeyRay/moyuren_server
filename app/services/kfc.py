@@ -3,6 +3,7 @@
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -141,7 +142,7 @@ class CachedKfcService(DailyCache[str]):
             instances: 全局 60s 公共实例配置；主源不可用时按健康度切换
             http_client: 可选外部 HTTP 客户端；由调用方管理生命周期
         """
-        super().__init__("kfc", cache_dir, logger)
+        super().__init__("kfc", cache_dir, logger, date_provider=lambda: today_business())
         self.config = config
         self._proxy_url = proxy_url
         self._service = KfcService(
@@ -158,7 +159,8 @@ class CachedKfcService(DailyCache[str]):
             KFC 文案字符串，如果不是周四或获取失败返回 None
         """
         # 仅周四获取 KFC 文案
-        if today_business().weekday() != 3:
+        effective_date = self._active_target_date if self._active_target_date is not None else today_business()
+        if effective_date.weekday() != 3:
             return None
         try:
             return await self._service.fetch_kfc_copy()
@@ -169,9 +171,12 @@ class CachedKfcService(DailyCache[str]):
             )
             return None
 
-    async def get(self, force_refresh: bool = False) -> str | None:
-        """获取 KFC 文案（非周四直接返回 None，不走 stale 回退）"""
-        if today_business().weekday() != 3:
+    async def get(
+        self, force_refresh: bool = False, *, target_date: date | None = None
+    ) -> str | None:
+        """获取 KFC 文案（非周四直接返回 None，不走 stale 回退）。"""
+        effective_date = target_date if target_date is not None else today_business()
+        if effective_date.weekday() != 3:
             self.logger.debug("Not Thursday, skipping KFC content")
             return None
-        return await super().get(force_refresh)
+        return await super().get(force_refresh, target_date=target_date)

@@ -61,6 +61,7 @@ class DailyCache(ABC, Generic[T]):
         self.cache_dir = cache_dir
         self.logger = logger
         self._date_provider = date_provider
+        self._active_target_date: date | None = None
         self._get_lock = asyncio.Lock()
         self.last_outcome: FetchOutcome | None = None
 
@@ -80,16 +81,22 @@ class DailyCache(ABC, Generic[T]):
         """
         return self.cache_dir / f"{self.namespace}.json"
 
+    def current_target_date(self) -> date:
+        """返回当前生效的业务日期快照；未显式传入时回退至 date_provider 或 today_business。"""
+        if self._active_target_date is not None:
+            return self._active_target_date
+        provider = self._date_provider or today_business
+        return provider()
+
     def cache_key(self) -> str:
         """获取缓存键（子类可覆盖）。
 
-        默认使用 date_provider 提供的日期作为缓存边界。
+        默认使用当前生效业务日期作为缓存边界。
 
         Returns:
             缓存键字符串（默认：YYYY-MM-DD）
         """
-        provider = self._date_provider or today_business
-        return provider().isoformat()
+        return self.current_target_date().isoformat()
 
     def is_cache_valid(self) -> bool:
         """检查缓存是否有效（未过期）。
@@ -218,7 +225,9 @@ class DailyCache(ABC, Generic[T]):
         """
         pass
 
-    async def get(self, force_refresh: bool = False) -> T | None:
+    async def get(
+        self, force_refresh: bool = False, *, target_date: date | None = None
+    ) -> T | None:
         """获取数据（主入口方法）。
 
         逻辑:
@@ -230,11 +239,21 @@ class DailyCache(ABC, Generic[T]):
 
         Args:
             force_refresh: 是否强制刷新缓存
+            target_date: 可选的单次业务日期快照，避免跨午夜前后日期不一致
 
         Returns:
             数据，如果获取失败返回 None
         """
         async with self._get_lock:
+            self._active_target_date = target_date
+            try:
+                return await self._get_locked(force_refresh)
+            finally:
+                self._active_target_date = None
+
+    async def _get_locked(self, force_refresh: bool) -> T | None:
+        """在已持有 _get_lock 且绑定业务日期快照的前提下执行缓存读取与刷新。"""
+        if True:
             # 1. 检查缓存（等待锁的调用方会重新检查）
             if not force_refresh and await asyncio.to_thread(self.is_cache_valid):
                 cached_data = await asyncio.to_thread(self.load_cache)
