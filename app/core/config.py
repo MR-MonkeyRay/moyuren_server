@@ -799,6 +799,16 @@ class ThemesConfig(BaseModel):
         return value
 
 
+class PaydayConfig(BaseModel):
+    """可选的每月发薪日倒计时配置。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = False
+    day_of_month: int = Field(default=15, ge=1, le=31, strict=True)
+    shift_weekend: Literal["before", "after", "none"] = "before"
+
+
 class TemplateRenderConfig(BaseModel):
     """全局模板渲染配置。"""
 
@@ -829,6 +839,7 @@ class TemplateRenderConfig(BaseModel):
     ])
     text_limits: TextLimitsConfig = Field(default_factory=TextLimitsConfig)
     themes: ThemesConfig = Field(default_factory=ThemesConfig)
+    payday: PaydayConfig = Field(default_factory=PaydayConfig)
 
     @field_validator("output_formats")
     @classmethod

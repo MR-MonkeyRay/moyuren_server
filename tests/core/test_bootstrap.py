@@ -250,6 +250,7 @@ def test_build_services_passes_http_client_to_all_network_services(
         text_limits=config.templates.config.text_limits,
         work_end_time=config.templates.config.work_end_time,
         themes=config.templates.config.themes,
+        payday=None,
     )
     for constructor in constructors.values():
         constructor.assert_called_once()

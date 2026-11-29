@@ -156,6 +156,7 @@ def _build_detail_response(
         "kfc_content": stored.get("kfc_content"),
         "date_info": stored.get("date_info"),
         "weekend": stored.get("weekend"),
+        "payday": stored.get("payday"),
         "solar_term": stored.get("solar_term"),
         "guide": stored.get("guide"),
         "news_list": stored.get("news_list"),

@@ -267,6 +267,8 @@
     .badge-relax { background: rgba(181, 234, 215, 0.4); }
     .badge-work { background: rgba(255, 183, 178, 0.4); }
     .off-work-badge { white-space: nowrap; font-size: 13px; color: var(--line-coffee); }
+    .payday-badge { white-space: nowrap; font-size: 13px; color: var(--line-coffee); font-variant-numeric: tabular-nums; }
+    .payday-badge.is-today { background: var(--m-peach); border: var(--border-thin); box-shadow: var(--shadow-sm); border-radius: var(--radius-sm); padding: 2px 8px; }
 
     /* --- 2. 进度条区域 --- */
     .progress-section {
@@ -764,6 +766,9 @@
         {% endif %}
         {% if off_work is defined and off_work %}
         <div class="off-work-badge font-cute">{% if off_work.done %}已下班{% elif off_work.hours > 0 %}距下班 {{ off_work.hours }} 小时{% if off_work.minutes > 0 %} {{ off_work.minutes }} 分{% endif %}{% elif off_work.minutes > 0 %}距下班 {{ off_work.minutes }} 分{% else %}即将下班{% endif %}</div>
+        {% endif %}
+        {% if payday is defined and payday %}
+        <div class="payday-badge{% if payday.is_today %} is-today{% endif %} font-cute">{% if payday.is_today %}💰 今日发薪啦！{% else %}💰 距发薪 {{ payday.days_left }} 天{% endif %}</div>
         {% endif %}
       </div>
     </header>

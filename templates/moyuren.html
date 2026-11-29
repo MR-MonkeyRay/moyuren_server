@@ -345,6 +345,9 @@
         .weekend-wrap { margin-top: 10px; font-size: 14px; color: var(--text-grey); display: flex; align-items: baseline; justify-content: flex-end; }
         .weekend-num { font-size: 20px; font-weight: 800; color: var(--orange-main); margin: 0 4px; font-variant-numeric: tabular-nums; }
         .off-work-wrap { white-space: nowrap; margin-top: 5px; font-size: 12px; color: var(--text-grey); text-align: right; }
+        .payday-wrap { white-space: nowrap; margin-top: 4px; font-size: 12px; color: var(--text-grey); text-align: right; font-variant-numeric: tabular-nums; }
+        .payday-num { font-weight: 700; color: var(--orange-main); margin: 0 2px; font-family: var(--font-number); }
+        .payday-wrap.is-today { display: inline-block; margin-top: 6px; padding: 2px 10px; border-radius: 12px; background: var(--orange-bg); color: var(--orange-main); font-weight: 700; }
         /* 周末当天特殊样式 - 柔和橙色系，与节气框统一风格 */
         .weekend-wrap.is-weekend {
             background: linear-gradient(135deg, #FFF7ED 0%, #FFEDD5 100%);
@@ -1132,6 +1135,11 @@
                     {% if off_work is defined and off_work %}
                     <div class="off-work-wrap">
                         {% if off_work.done %}已下班{% elif off_work.hours > 0 %}距下班 {{ off_work.hours }} 小时{% if off_work.minutes > 0 %} {{ off_work.minutes }} 分{% endif %}{% elif off_work.minutes > 0 %}距下班 {{ off_work.minutes }} 分{% else %}即将下班{% endif %}
+                    </div>
+                    {% endif %}
+                    {% if payday is defined and payday %}
+                    <div class="payday-wrap{% if payday.is_today %} is-today{% endif %}">
+                        {% if payday.is_today %}💰 今日发薪，快乐加倍！{% else %}💰 距发薪还有 <span class="payday-num">{{ payday.days_left }}</span> 天{% endif %}
                     </div>
                     {% endif %}
                 </div>

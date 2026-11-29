@@ -105,6 +105,7 @@ class DailyDataFile(BaseModel):
     is_crazy_thursday: JsonValue = None
     date_info: JsonValue = None
     weekend: JsonValue = None
+    payday: JsonValue = None
     solar_term: JsonValue = None
     guide: JsonValue = None
     holidays: JsonValue = None
@@ -198,6 +199,15 @@ class WeekendSchema(BaseModel):
 
     days_left: int = Field(..., description="距周末的天数（周末为 0）")
     is_weekend: bool = Field(..., description="今天是否为周末")
+
+
+class PaydaySchema(BaseModel):
+    """发薪日倒计时信息。"""
+
+    date: str = Field(..., description="下一个发薪日日期，格式为 YYYY-MM-DD")
+    days_left: int = Field(..., ge=0, description="距发薪日的天数（发薪日当天为 0）")
+    is_today: bool = Field(..., description="今天是否为发薪日")
+    day_of_month: int = Field(..., ge=1, le=31, description="配置的每月发薪日（1-31）")
 
 
 class SolarTermSchema(BaseModel):
@@ -307,6 +317,7 @@ class MoyurenDetailResponse(BaseModel):
     # 完整渲染数据字段
     date_info: DateInfoSchema | None = Field(None, description="完整日期信息")
     weekend: WeekendSchema | None = Field(None, description="周末倒计时信息")
+    payday: PaydaySchema | None = Field(None, description="发薪日倒计时信息（未启用时为 null）")
     solar_term: SolarTermSchema | None = Field(None, description="节气信息")
     guide: GuideSchema | None = Field(None, description="每日宜忌指南")
     news_list: list[str] | None = Field(None, description="新闻文本列表")

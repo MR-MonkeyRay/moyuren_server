@@ -767,6 +767,7 @@ def build_daily_data_payload(
         "is_crazy_thursday": is_crazy_thursday,
         "date_info": template_data.get("date"),
         "weekend": template_data.get("weekend"),
+        "payday": template_data.get("payday"),
         "solar_term": template_data.get("solar_term"),
         "guide": template_data.get("guide"),
         "holidays": [

@@ -224,3 +224,124 @@ def test_makeup_entry_does_not_absorb_same_day_festival() -> None:
         })
 
     assert {row["name"] for row in result} == {"补班", "青年节"}
+
+
+def test_payday_disabled_by_default_and_omitted_from_templates() -> None:
+    """默认未启用发薪日倒计时时返回 None，且两套模板不渲染发薪日节点。"""
+    from pathlib import Path
+    from jinja2 import Environment, FileSystemLoader, select_autoescape
+
+    result = DataComputer().compute({}, now=_snapshot("2026-08-10T10:00"))
+    assert result["payday"] is None
+
+    env = Environment(
+        loader=FileSystemLoader(Path("templates")),
+        autoescape=select_autoescape(["html", "xml"]),
+    )
+    for tpl_name in ("moyuren.html", "moyuren_cute.html"):
+        html = env.get_template(tpl_name).render(**result)
+        assert "距发薪" not in html
+        assert "今日发薪" not in html
+
+
+@pytest.mark.parametrize(
+    ("today", "day_of_month", "shift_weekend", "expected_date", "days_left", "is_today"),
+    [
+        # 2026-08-15 为周六：before 提前至周五 08-14
+        ("2026-08-10T10:00", 15, "before", "2026-08-14", 4, False),
+        ("2026-08-14T10:00", 15, "before", "2026-08-14", 0, True),
+        # 周六 08-15 当天，本月提前发薪日已过，自动指向下月 09-15（周二）
+        ("2026-08-15T10:00", 15, "before", "2026-09-15", 31, False),
+        # after 顺延至周一 08-17；none 保持周六 08-15
+        ("2026-08-15T10:00", 15, "after", "2026-08-17", 2, False),
+        ("2026-08-15T10:00", 15, "none", "2026-08-15", 0, True),
+        # 跨月提前：2026-08-01 为周六，before 提前至 2026-07-31（周五）
+        ("2026-07-30T10:00", 1, "before", "2026-07-31", 1, False),
+        ("2026-07-31T10:00", 1, "before", "2026-07-31", 0, True),
+        ("2026-08-01T10:00", 1, "before", "2026-09-01", 31, False),
+        # 跨月顺延：2026-05-31 为周日，after 顺延至 2026-06-01（周一）
+        ("2026-05-30T10:00", 31, "after", "2026-06-01", 2, False),
+        ("2026-06-01T10:00", 31, "after", "2026-06-01", 0, True),
+        ("2026-06-02T10:00", 31, "after", "2026-06-30", 28, False),
+        # 短月钳位：平年 2 月（2026-02-28 周六）与闰年 2 月（2028-02-29 周二）
+        ("2026-02-20T10:00", 31, "before", "2026-02-27", 7, False),
+        ("2028-02-20T10:00", 31, "none", "2028-02-29", 9, False),
+        # 跨年进位：12 月发薪日过后指向次年 1 月
+        ("2026-12-20T10:00", 15, "before", "2027-01-15", 26, False),
+    ],
+)
+def test_payday_countdown_clamping_and_weekend_shifts(
+    today: str,
+    day_of_month: int,
+    shift_weekend: str,
+    expected_date: str,
+    days_left: int,
+    is_today: bool,
+) -> None:
+    """发薪日倒计时正确处理短月钳位、周末提前/顺延及跨月跨年边界。"""
+    from typing import cast, Literal
+    from app.core.config import PaydayConfig
+
+    cfg = PaydayConfig(
+        enabled=True,
+        day_of_month=day_of_month,
+        shift_weekend=cast(Literal["before", "after", "none"], shift_weekend),
+    )
+    result = DataComputer(payday=cfg).compute({}, now=_snapshot(today))
+    assert result["payday"] == {
+        "date": expected_date,
+        "days_left": days_left,
+        "is_today": is_today,
+        "day_of_month": day_of_month,
+    }
+
+
+def test_payday_config_validation_and_roundtrip_templates() -> None:
+    """PaydayConfig 拒绝越界参数，启用后可贯穿详情序列化与双模板渲染。"""
+    from pathlib import Path
+    from jinja2 import Environment, FileSystemLoader, select_autoescape
+    from pydantic import ValidationError
+    from app.api.v1.moyuren import _build_detail_response
+    from app.core.config import PaydayConfig
+    from app.models.schemas import DailyDataFile, MoyurenDetailResponse
+    from app.services.generator import build_daily_data_payload
+
+    for bad_kwargs in (
+        {"day_of_month": 0},
+        {"day_of_month": 32},
+        {"day_of_month": True},
+        {"shift_weekend": "invalid"},
+    ):
+        with pytest.raises(ValidationError):
+            PaydayConfig.model_validate(bad_kwargs)
+
+    env = Environment(
+        loader=FileSystemLoader(Path("templates")),
+        autoescape=select_autoescape(["html", "xml"]),
+    )
+    cfg = PaydayConfig(enabled=True, day_of_month=15, shift_weekend="before")
+
+    # 倒计时态（4 天）与发薪日当天态（0 天）
+    for snap, expected_snippet_main, expected_snippet_cute in (
+        ("2026-08-10T10:00", "距发薪还有", "距发薪 4 天"),
+        ("2026-08-14T10:00", "今日发薪，快乐加倍", "今日发薪啦"),
+    ):
+        context = DataComputer(payday=cfg).compute({}, now=_snapshot(snap))
+        assert expected_snippet_main in env.get_template("moyuren.html").render(**context)
+        assert expected_snippet_cute in env.get_template("moyuren_cute.html").render(**context)
+
+        payload = build_daily_data_payload(
+            date_str=snap[:10],
+            updated="2026/08/10 10:00:00",
+            updated_at=1786327200000,
+            is_crazy_thursday=False,
+            images={"moyuren": "moyuren_20260810_100000.jpg"},
+            image_variants={},
+            template_data=context,
+            raw_data={},
+        )
+        daily_file = DailyDataFile.model_validate(payload)
+        detail = _build_detail_response(daily_file, "https://example.com", "moyuren")
+        validated = MoyurenDetailResponse.model_validate(detail)
+        assert validated.payday is not None
+        assert validated.payday.day_of_month == 15

@@ -146,6 +146,7 @@ async def main() -> None:
             text_limits=config.templates.config.text_limits,
             work_end_time=config.templates.config.work_end_time,
             themes=config.templates.config.themes,
+            payday=getattr(config.templates.config, "payday", None),
         )
 
         # 获取模板配置

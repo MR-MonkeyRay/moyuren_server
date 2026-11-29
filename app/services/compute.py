@@ -1,5 +1,6 @@
 """业务计算服务模块。"""
 
+import calendar
 import logging
 import math
 import re
@@ -7,7 +8,13 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from app import __github_url__, __version__
-from app.core.config import SOLAR_TERM_SEASONS, TemplateRenderConfig, TextLimitsConfig, ThemesConfig
+from app.core.config import (
+    SOLAR_TERM_SEASONS,
+    PaydayConfig,
+    TemplateRenderConfig,
+    TextLimitsConfig,
+    ThemesConfig,
+)
 from app.services.calendar import CalendarService, get_business_timezone, now_business
 from app.services.gold_price import (
     parse_optional_finite_float,
@@ -214,10 +221,12 @@ class DomainDataAggregator:
         text_limits: TextLimitsConfig | None = None,
         work_end_time: str | None = None,
         themes: ThemesConfig | None = None,
+        payday: PaydayConfig | None = None,
     ) -> None:
-        """使用外部文本长度限制初始化聚合器。"""
+        """使用外部文本长度限制及倒计时配置初始化聚合器。"""
         self._text_limits = text_limits or TextLimitsConfig()
         self._themes = themes or ThemesConfig()
+        self._payday = payday or PaydayConfig()
         self._work_end_time = (
             TemplateRenderConfig(work_end_time=work_end_time)
             if work_end_time is not None
@@ -282,6 +291,7 @@ class DomainDataAggregator:
             "weekend": self._compute_weekend(now),
             "next_rest_day": next_rest_day,
             "off_work": self._compute_off_work(now, next_rest_day["is_today_off"]),
+            "payday": self._compute_payday(now),
             **self._compute_progress(now),
             "solar_term": self._compute_solar_term(now),
             "guide": self._compute_guide(now),
@@ -674,6 +684,51 @@ class DomainDataAggregator:
             "hours": minutes_left // 60,
             "minutes": minutes_left % 60,
             "end_time": self._work_end_time,
+        }
+
+    @staticmethod
+    def _shift_month(year: int, month: int, delta: int) -> tuple[int, int]:
+        """按月偏移年月并处理跨年进退位。"""
+        month_index = (year * 12 + (month - 1)) + delta
+        return month_index // 12, (month_index % 12) + 1
+
+    def _resolve_payday_for_month(self, year: int, month: int) -> date:
+        """计算指定年月的实际发薪日（含短月钳位与周末提前/顺延规则）。"""
+        last_day = calendar.monthrange(year, month)[1]
+        clamped_day = min(self._payday.day_of_month, last_day)
+        target = date(year, month, clamped_day)
+        weekday = target.weekday()
+        if self._payday.shift_weekend == "before":
+            if weekday == 5:
+                return target - timedelta(days=1)
+            if weekday == 6:
+                return target - timedelta(days=2)
+        elif self._payday.shift_weekend == "after":
+            if weekday == 5:
+                return target + timedelta(days=2)
+            if weekday == 6:
+                return target + timedelta(days=1)
+        return target
+
+    def _compute_payday(self, now: datetime) -> dict[str, Any] | None:
+        """计算下一个发薪日倒计时；未启用时返回 None。"""
+        if not self._payday.enabled:
+            return None
+        today = now.date()
+        candidates = [
+            self._resolve_payday_for_month(*self._shift_month(today.year, today.month, offset))
+            for offset in (-1, 0, 1, 2)
+        ]
+        target_date = next(
+            (candidate for candidate in sorted(set(candidates)) if candidate >= today),
+            candidates[-1],
+        )
+        days_left = (target_date - today).days
+        return {
+            "date": target_date.isoformat(),
+            "days_left": days_left,
+            "is_today": days_left == 0,
+            "day_of_month": self._payday.day_of_month,
         }
 
     def _compute_progress(self, now: datetime) -> dict[str, float]:
@@ -1157,6 +1212,7 @@ class DataComputer:
         text_limits: TextLimitsConfig | None = None,
         work_end_time: str | None = None,
         themes: ThemesConfig | None = None,
+        payday: PaydayConfig | None = None,
     ) -> None:
         """初始化 DataComputer，可选传入聚合器和适配器。
 
@@ -1166,9 +1222,13 @@ class DataComputer:
             text_limits: 外部文本的长度限制。
             work_end_time: 配置的工作日下班时间，使用业务时区，格式为 HH:MM。
             themes: 节日及节气季节的主题选择规则。
+            payday: 可选发薪日倒计时规则。
         """
         self._aggregator = aggregator or DomainDataAggregator(
-            text_limits=text_limits, work_end_time=work_end_time, themes=themes
+            text_limits=text_limits,
+            work_end_time=work_end_time,
+            themes=themes,
+            payday=payday,
         )
         self._adapter = adapter or TemplateAdapter(text_limits=text_limits)
 
