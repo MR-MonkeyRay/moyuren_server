@@ -451,9 +451,10 @@ class ImageRenderer:
                 time.monotonic() - set_content_start,
             )
 
-            use_full_page = await self._fit_viewport_to_content(
-                page, viewport, template_name
-            )
+            async with asyncio.timeout(self.render_config.page_load_timeout_sec):
+                use_full_page = await self._fit_viewport_to_content(
+                    page, viewport, template_name
+                )
 
             # 截取 JPEG 图片
             screenshot_start = time.monotonic()
@@ -640,28 +641,30 @@ class ImageRenderer:
     ) -> bool:
         """限时等待字体和布局回调，避免长时间阻塞渲染。"""
         timeout_ms = self._timeout_ms(self.render_config.font_ready_timeout_sec)
+        host_timeout_sec = max(0.2, self.render_config.font_ready_timeout_sec + 2.0)
         try:
-            result = await page.evaluate(
-                """async (timeoutMs) => {
-                    const settleFrame = () => new Promise(resolve => {
-                        requestAnimationFrame(() => requestAnimationFrame(resolve));
-                    });
-                    if (!document.fonts || !document.fonts.ready) {
+            async with asyncio.timeout(host_timeout_sec):
+                result = await page.evaluate(
+                    """async (timeoutMs) => {
+                        const settleFrame = () => new Promise(resolve => {
+                            requestAnimationFrame(() => requestAnimationFrame(resolve));
+                        });
+                        if (!document.fonts || !document.fonts.ready) {
+                            await settleFrame();
+                            return "unsupported";
+                        }
+                        const timeout = new Promise(resolve => {
+                            setTimeout(() => resolve("timeout"), timeoutMs);
+                        });
+                        const status = await Promise.race([
+                            document.fonts.ready.then(() => "ready").catch(() => "error"),
+                            timeout,
+                        ]);
                         await settleFrame();
-                        return "unsupported";
-                    }
-                    const timeout = new Promise(resolve => {
-                        setTimeout(() => resolve("timeout"), timeoutMs);
-                    });
-                    const status = await Promise.race([
-                        document.fonts.ready.then(() => "ready").catch(() => "error"),
-                        timeout,
-                    ]);
-                    await settleFrame();
-                    return status;
-                }""",
-                timeout_ms,
-            )
+                        return status;
+                    }""",
+                    timeout_ms,
+                )
         except Exception as e:
             self.logger.warning("Render readiness wait skipped for %s: %s", template_name, e)
             if tracked_resources is not None:

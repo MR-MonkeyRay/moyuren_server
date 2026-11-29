@@ -13,6 +13,7 @@ logger = logging.getLogger(__name__)
 # 关闭超时（秒）
 _SHUTDOWN_TIMEOUT = 30.0
 _SHUTDOWN_POLL_INTERVAL = 0.1
+_CLOSE_OP_TIMEOUT = 5.0
 
 
 class BrowserManager:
@@ -75,13 +76,13 @@ class BrowserManager:
         try:
             if browser is not None:
                 try:
-                    await browser.close()
+                    await asyncio.wait_for(browser.close(), timeout=_CLOSE_OP_TIMEOUT)
                 except Exception as e:
                     self._logger.warning("Failed to close browser: %s", safe_exception_for_log(e))
         finally:
             if playwright is not None:
                 try:
-                    await playwright.stop()
+                    await asyncio.wait_for(playwright.stop(), timeout=_CLOSE_OP_TIMEOUT)
                 except Exception as e:
                     self._logger.warning("Failed to stop Playwright: %s", safe_exception_for_log(e))
 
@@ -124,7 +125,7 @@ class BrowserManager:
                 self._logger.info("Browser initialization cancelled")
                 if pw is not None:
                     try:
-                        await pw.stop()
+                        await asyncio.wait_for(pw.stop(), timeout=_CLOSE_OP_TIMEOUT)
                     except Exception as stop_err:
                         self._logger.warning(
                             "Failed to stop Playwright after cancellation: %s", safe_exception_for_log(stop_err)
@@ -136,7 +137,7 @@ class BrowserManager:
                 # 浏览器启动失败时清理 Playwright
                 if pw is not None:
                     try:
-                        await pw.stop()
+                        await asyncio.wait_for(pw.stop(), timeout=_CLOSE_OP_TIMEOUT)
                     except Exception as stop_err:
                         self._logger.warning(
                             "Failed to stop Playwright after launch failure: %s",
@@ -222,7 +223,14 @@ class BrowserManager:
             page: 待关闭的 Playwright Page 实例。
         """
         try:
-            await page.close()
+            await asyncio.wait_for(page.close(), timeout=_CLOSE_OP_TIMEOUT)
+        except TimeoutError as e:
+            self._browser_disconnected = True
+            self._logger.warning(
+                "Timed out closing page after %ss; marking browser disconnected: %s",
+                _CLOSE_OP_TIMEOUT,
+                safe_exception_for_log(e),
+            )
         except Exception as e:
             self._logger.warning("Failed to close page: %s", safe_exception_for_log(e))
         finally:

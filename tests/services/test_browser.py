@@ -952,3 +952,24 @@ class TestBrowserManager:
         from app.services.browser import browser_manager
 
         assert isinstance(browser_manager, BrowserManager)
+
+
+    @pytest.mark.asyncio
+    async def test_release_page_timeout_marks_browser_disconnected_and_decrements_count(
+        self, manager: BrowserManager, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """page.close() 卡死超时时应标记浏览器断连并安全释放活跃页计数，避免死锁。"""
+        import app.services.browser as browser_mod
+
+        monkeypatch.setattr(browser_mod, "_CLOSE_OP_TIMEOUT", 0.03)
+        manager._active_pages = 1
+
+        async def hang_forever() -> None:
+            await asyncio.sleep(10)
+
+        hung_page = MagicMock()
+        hung_page.close = hang_forever
+
+        await manager.release_page(hung_page)
+        assert manager._active_pages == 0
+        assert manager._browser_disconnected is True
