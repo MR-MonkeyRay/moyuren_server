@@ -1007,8 +1007,14 @@
           <div class="stock-data">
             <span class="stock-price">{{ gold_price.price }}</span>
             <span class="stock-pct font-cute">
+              {% if gold_price.change_pct %}
               {% if gold_price.trend == 'up' %}🚀{% elif gold_price.trend == 'down' %}🐢{% else %}→{% endif %}
-              {{ gold_price.spread_pct }}
+              {{ gold_price.change_pct }}
+              {% elif gold_price.recycle_price %}
+              回收 {{ gold_price.recycle_price }}
+              {% else %}
+              {{ gold_price.unit }}
+              {% endif %}
             </span>
           </div>
         </div>
@@ -1029,8 +1035,14 @@
         <div class="stock-data">
           <span class="stock-price">{{ gold_price.price }}</span>
           <span class="stock-pct font-cute">
+            {% if gold_price.change_pct %}
             {% if gold_price.trend == 'up' %}🚀{% elif gold_price.trend == 'down' %}🐢{% else %}→{% endif %}
-            {{ gold_price.spread_pct }}
+            {{ gold_price.change_pct }}
+            {% elif gold_price.recycle_price %}
+            回收 {{ gold_price.recycle_price }}
+            {% else %}
+            {{ gold_price.unit }}
+            {% endif %}
           </span>
         </div>
       </div>

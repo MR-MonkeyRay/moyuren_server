@@ -1,6 +1,7 @@
 """金价服务模块。"""
 
 import logging
+import math
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -12,6 +13,58 @@ from app.core.config import GoldPriceSource, InstancesConfig
 from app.core.network import create_async_client, safe_exception_for_log
 from app.services.daily_cache import DailyCache
 from app.services.instances import InstanceRouter
+
+
+def parse_positive_finite_price(value: Any) -> float | None:
+    """解析并校验正有限浮点数价格，拒绝布尔值、空串、NaN/Inf 及非正数。
+
+    Args:
+        value: 待校验的原始价格字段。
+
+    Returns:
+        合法正有限浮点数；校验失败返回 ``None``。
+    """
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, str):
+        cleaned = value.strip().replace(",", "")
+        if not cleaned:
+            return None
+        raw: str | int | float = cleaned
+    elif isinstance(value, (int, float)):
+        raw = value
+    else:
+        return None
+
+    try:
+        num = float(raw)
+    except (ValueError, TypeError):
+        return None
+
+    if not math.isfinite(num) or num <= 0:
+        return None
+    return num
+
+
+def parse_optional_finite_float(value: Any) -> float | None:
+    """解析可选的有限浮点数（如涨跌幅百分比），支持尾随百分号。"""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, str):
+        cleaned = value.strip().rstrip("%").strip().replace(",", "")
+        if not cleaned:
+            return None
+        raw: str | int | float = cleaned
+    elif isinstance(value, (int, float)):
+        raw = value
+    else:
+        return None
+
+    try:
+        num = float(raw)
+    except (ValueError, TypeError):
+        return None
+    return num if math.isfinite(num) else None
 
 
 class GoldPriceService:
@@ -58,10 +111,10 @@ class GoldPriceService:
                 yield client
 
     def _parse_response(self, data: Any) -> dict[str, Any] | None:
-        """解析金价 API 响应。
+        """解析金价 API 响应并严格校验数值有限性与正值约束。
 
         Returns:
-            解析成功返回含 today_price、sell_price、unit 的字典，否则 None。
+            解析成功返回含 today_price、sell_price、unit（及可选真实涨跌字段）的字典，否则 None。
         """
         if not isinstance(data, dict):
             self._logger.warning(
@@ -80,11 +133,39 @@ class GoldPriceService:
 
         for metal in metals:
             if isinstance(metal, dict) and metal.get("name") == "今日金价":
-                return {
-                    "today_price": metal.get("today_price"),
-                    "sell_price": metal.get("sell_price"),
-                    "unit": metal.get("unit", "元/克"),
+                today_raw = metal.get("today_price")
+                sell_raw = metal.get("sell_price")
+                if (
+                    parse_positive_finite_price(today_raw) is None
+                    or parse_positive_finite_price(sell_raw) is None
+                ):
+                    self._logger.warning(
+                        "Invalid gold price numeric fields in API response"
+                    )
+                    return None
+
+                raw_unit = metal.get("unit")
+                unit = (
+                    raw_unit.strip()
+                    if isinstance(raw_unit, str) and raw_unit.strip()
+                    else "元/克"
+                )
+                parsed: dict[str, Any] = {
+                    "today_price": today_raw,
+                    "sell_price": sell_raw,
+                    "unit": unit,
                 }
+                for change_key in ("change_pct", "change_percent", "change_rate"):
+                    change_val = parse_optional_finite_float(metal.get(change_key))
+                    if change_val is not None:
+                        parsed["change_pct"] = change_val
+                        break
+                for prev_key in ("yesterday_price", "pre_price", "prev_close"):
+                    prev_val = parse_positive_finite_price(metal.get(prev_key))
+                    if prev_val is not None:
+                        parsed["yesterday_price"] = prev_val
+                        break
+                return parsed
 
         self._logger.warning("No '今日金价' found in gold price API response")
         return None
@@ -114,7 +195,7 @@ class GoldPriceService:
         return None
 
 
-class CachedGoldPriceService(DailyCache[dict]):
+class CachedGoldPriceService(DailyCache[dict[str, Any]]):
     """带日级缓存的金价服务。"""
 
     def __init__(
@@ -143,6 +224,27 @@ class CachedGoldPriceService(DailyCache[dict]):
         self._service = GoldPriceService(
             config, http_client, logger, proxy_url=proxy_url, instances=instances
         )
+
+    def is_cache_valid(self) -> bool:
+        """检查缓存是否未过期且包含合法正有限数值。"""
+        if not super().is_cache_valid():
+            return False
+        return self.load_cache() is not None
+
+    def load_cache(self) -> dict[str, Any] | None:
+        """加载金价缓存并拦截历史脏缓存条目。"""
+        data = super().load_cache()
+        if not isinstance(data, dict):
+            return None
+        if (
+            parse_positive_finite_price(data.get("today_price")) is None
+            or parse_positive_finite_price(data.get("sell_price")) is None
+        ):
+            self.logger.warning(
+                "Ignoring invalid cached gold_price entry with non-positive/non-finite price"
+            )
+            return None
+        return data
 
     async def fetch_fresh(self) -> dict[str, Any] | None:
         """从金价接口获取新鲜数据。

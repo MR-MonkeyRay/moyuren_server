@@ -9,6 +9,10 @@ from typing import Any
 from app import __github_url__, __version__
 from app.core.config import SOLAR_TERM_SEASONS, TemplateRenderConfig, TextLimitsConfig, ThemesConfig
 from app.services.calendar import CalendarService, get_business_timezone, now_business
+from app.services.gold_price import (
+    parse_optional_finite_float,
+    parse_positive_finite_price,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -382,6 +386,11 @@ class DomainDataAggregator:
     def _compute_gold_price(self, raw_data: dict[str, Any]) -> dict[str, Any] | None:
         """计算模板所需的金价数据。
 
+        注意：60s 上游 ``sell_price`` 为黄金回收价而非昨日收盘价，
+        零售价与回收价的差值仅代表买卖折价（``spread_pct``），不能作为日涨跌趋势（``trend``）。
+        仅当上游显式提供真实日涨跌幅（``change_pct``）或昨收价（``yesterday_price``）时才计算涨跌方向；
+        否则保持中性 ``trend='flat'`` 并输出 ``recycle_price`` 供模板展示回收价。
+
         Args:
             raw_data: 原始数据字典。
 
@@ -389,24 +398,53 @@ class DomainDataAggregator:
             金价信息字典或 None。
         """
         data = raw_data.get("gold_price")
-        if not isinstance(data, dict):
+        if not isinstance(data, dict) or "sell_price" not in data:
             return None
-        try:
-            today_price = float(data["today_price"])
-            sell_price = float(data["sell_price"])
-            change = today_price - sell_price
-            change_pct = (change / sell_price) * 100 if sell_price != 0 else 0.0
-            trend = "up" if change > 0 else ("down" if change < 0 else "flat")
-            return {
-                "name": "今日金价",
-                "price": f"{today_price:.2f}",
-                "unit": data.get("unit", "元/克"),
-                "spread_pct": f"{change_pct:+.2f}%",  # 买入价与卖出价的价差百分比
-                "trend": trend,
-            }
-        except (KeyError, ValueError, TypeError) as e:
-            logging.getLogger(__name__).debug("Gold price compute failed: %s", e)
+
+        today_price = parse_positive_finite_price(data.get("today_price"))
+        if today_price is None:
             return None
+
+        raw_sell = data.get("sell_price")
+        if raw_sell is None or isinstance(raw_sell, bool):
+            return None
+        sell_price = parse_optional_finite_float(raw_sell)
+        if sell_price is None or sell_price < 0:
+            return None
+
+        spread = today_price - sell_price
+        spread_pct = (spread / sell_price) * 100 if sell_price > 0 else 0.0
+        recycle_price = f"{sell_price:.2f}" if sell_price > 0 else None
+
+        real_change_pct = parse_optional_finite_float(data.get("change_pct"))
+        if real_change_pct is None:
+            yesterday_price = parse_positive_finite_price(data.get("yesterday_price"))
+            if yesterday_price is not None:
+                real_change_pct = ((today_price - yesterday_price) / yesterday_price) * 100
+
+        if real_change_pct is not None:
+            trend = "up" if real_change_pct > 0 else ("down" if real_change_pct < 0 else "flat")
+            change_pct_str: str | None = f"{real_change_pct:+.2f}%"
+        else:
+            trend = "flat"
+            change_pct_str = None
+
+        raw_unit = data.get("unit")
+        unit = (
+            self._truncate(raw_unit.strip(), 16)
+            if isinstance(raw_unit, str) and raw_unit.strip()
+            else "元/克"
+        )
+
+        return {
+            "name": "今日金价",
+            "price": f"{today_price:.2f}",
+            "recycle_price": recycle_price,
+            "unit": unit,
+            "spread_pct": f"{spread_pct:+.2f}%",
+            "change_pct": change_pct_str,
+            "trend": trend,
+        }
 
     def _compute_kfc(self, now: datetime, raw_data: dict[str, Any]) -> dict[str, Any] | None:
         """仅在周四且有内容时生成 KFC 文案数据。
