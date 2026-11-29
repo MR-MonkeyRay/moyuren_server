@@ -5,6 +5,7 @@ import logging
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Annotated, Literal, get_args
+import weakref
 
 from fastapi import APIRouter, Query, Request, status
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
@@ -17,11 +18,23 @@ from app.core.errors import ErrorCode, StorageError, error_response, get_http_st
 from app.models.schemas import DailyDataFile, ErrorResponse, ImageVariant
 from app.services.calendar import today_business
 from app.services.generator import GenerationBusyError, generate_and_save_image
-from app.services.variants import ensure_variant, image_width
+from app.services.variants import ensure_variant, image_width, variant_filename
 
 router = APIRouter(prefix="/api/v1", tags=["moyuren"])
 EncodeFormat = Literal["json", "text", "markdown", "image", "url"]
 ImageFormat = Literal["jpeg", "webp"]
+_variant_locks: weakref.WeakValueDictionary[tuple[str, str, int | None], asyncio.Lock] = (
+    weakref.WeakValueDictionary()
+)
+
+
+def _get_variant_lock(key: tuple[str, str, int | None]) -> asyncio.Lock:
+    """按源图路径与目标规格提供进程内单飞异步锁，避免并发重复缩放编码。"""
+    lock = _variant_locks.get(key)
+    if lock is None:
+        lock = asyncio.Lock()
+        _variant_locks[key] = lock
+    return lock
 
 
 def _get_filename_for_template(images: dict[str, str], template: str | None) -> str | None:
@@ -547,23 +560,40 @@ async def _resolve_image_variant(
             filename=filename, format="jpeg", width=original_width
         )
 
-    try:
-        generated = await asyncio.to_thread(
-            ensure_variant,
-            image_path,
-            render_config,
-            selected_format,
-            None if selected_width == original_width else selected_width,
+    target_width_arg = None if selected_width == original_width else selected_width
+    candidate_name, final_width = variant_filename(
+        image_path.stem, original_width, selected_format, target_width_arg
+    )
+    existing_path = image_path.with_name(candidate_name)
+    if existing_path.is_file():
+        return existing_path, ImageVariant(
+            filename=candidate_name, format=selected_format, width=final_width
         )
-    except Exception as exc:
-        logger.warning("Lazy image variant generation failed for %s: %s", filename, exc)
-        return JSONResponse(
-            content=error_response(
-                code=ErrorCode.GENERATION_FAILED,
-                message="Image variant generation failed, please try again later",
-            ),
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-        )
+
+    lock_key = (str(image_path), selected_format, target_width_arg)
+    async with _get_variant_lock(lock_key):
+        if existing_path.is_file():
+            return existing_path, ImageVariant(
+                filename=candidate_name, format=selected_format, width=final_width
+            )
+        try:
+            generated = await asyncio.to_thread(
+                ensure_variant,
+                image_path,
+                render_config,
+                selected_format,
+                target_width_arg,
+            )
+        except Exception as exc:
+            logger.warning("Lazy image variant generation failed for %s: %s", filename, exc)
+            return JSONResponse(
+                content=error_response(
+                    code=ErrorCode.GENERATION_FAILED,
+                    message="Image variant generation failed, please try again later",
+                ),
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
     variant_path, variant_error = _get_image_path(generated.filename, cache_dir, logger)
     if variant_error is not None:
         return variant_error

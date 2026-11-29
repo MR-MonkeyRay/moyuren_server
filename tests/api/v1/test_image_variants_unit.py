@@ -242,3 +242,41 @@ async def test_json_variants_use_absolute_image_urls(
         {"image": "https://example.com/static/moyuren_20260210_072232.jpg", "format": "jpeg", "width": 1000},
         {"image": "https://example.com/static/moyuren_20260210_072232.webp", "format": "webp", "width": 1000},
     ]
+
+
+async def test_concurrent_lazy_variant_requests_coalesce_singleflight(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """并发请求同一缺失变体时应通过进程内单飞锁合并为单次生成，后续请求直接走磁盘快路径。"""
+    import asyncio
+
+    request = _request(tmp_path)
+    monkeypatch.setattr(moyuren_module, "today_business", lambda: date(2026, 2, 10))
+    started = asyncio.Event()
+    release = asyncio.Event()
+    ensure_calls = 0
+
+    async def gated_to_thread(function: Callable[..., Any], *args: object) -> Any:
+        nonlocal ensure_calls
+        if function is moyuren_module.ensure_variant:
+            ensure_calls += 1
+            started.set()
+            await release.wait()
+        return function(*args)
+
+    monkeypatch.setattr(moyuren_module.asyncio, "to_thread", gated_to_thread)
+
+    t1 = asyncio.create_task(_call(request, format="webp", width=640))
+    await started.wait()
+    t2 = asyncio.create_task(_call(request, format="webp", width=640))
+    await asyncio.sleep(0)
+    release.set()
+
+    r1, r2 = await asyncio.gather(t1, t2)
+    assert r1.status_code == 200
+    assert r2.status_code == 200
+    assert ensure_calls == 1
+
+    r3 = await _call(request, format="webp", width=640)
+    assert r3.status_code == 200
+    assert ensure_calls == 1

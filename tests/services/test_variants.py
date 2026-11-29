@@ -86,3 +86,40 @@ def test_failed_source_uses_application_error(tmp_path: Path) -> None:
     """原图读取失败时遵循应用的异常约定。"""
     with pytest.raises(RenderError):
         generate_variants(tmp_path / "missing.jpg", TemplateRenderConfig(), logging.getLogger("test"))
+
+
+def test_generate_variants_decodes_once_and_resizes_once_per_width(source: Path) -> None:
+    """批量生成多宽度多格式变体时仅解码原图一次，且每个目标宽度仅调用一次 resize。"""
+    from PIL import JpegImagePlugin
+
+    config = TemplateRenderConfig(
+        output_formats=["jpeg", "webp"],
+        output_widths=[80, 40],
+    )
+    open_calls = 0
+    real_open = Image.open
+
+    def counting_open(fp: object, *args: object, **kwargs: object):  # type: ignore[no-untyped-def]
+        nonlocal open_calls
+        if Path(str(fp)) == source:
+            open_calls += 1
+        return real_open(fp, *args, **kwargs)  # type: ignore[arg-type]
+
+    resize_widths: list[int] = []
+    real_resize = Image.Image.resize
+
+    def counting_resize(self: Image.Image, size: tuple[int, int], *args: object, **kwargs: object) -> Image.Image:
+        resize_widths.append(size[0])
+        return real_resize(self, size, *args, **kwargs)  # type: ignore[arg-type]
+
+    with (
+        patch("app.services.variants.Image.open", side_effect=counting_open),
+        patch.object(Image.Image, "resize", autospec=True, side_effect=counting_resize),
+    ):
+        variants = generate_variants(source, config, logging.getLogger("test"))
+
+    assert open_calls == 1
+    assert resize_widths == [80, 40]
+    assert len(variants) == 6
+    with Image.open(source.with_name(f"{source.stem}_w80.jpg")) as scaled_jpg:
+        assert JpegImagePlugin.get_sampling(scaled_jpg) == 0

@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import inspect
+import io
 import json
 import logging
 import math
@@ -18,6 +19,7 @@ from urllib.parse import urljoin, urlparse
 
 import httpx
 from jinja2 import Environment, FileSystemLoader, TemplateError
+from PIL import Image
 from markupsafe import Markup, escape
 
 from app.core.config import (
@@ -42,6 +44,26 @@ _CACHEABLE_HOST_SUFFIXES = (
 _CONTENT_NEGOTIATION_HEADERS = ("user-agent", "accept")
 _LOCAL_FONT_HOST = "fonts.moyuren.invalid"
 _LOCAL_FONT_PATH = re.compile(r"/[A-Za-z0-9._-]+\.(woff2|css)")
+_PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+
+
+def _encode_png_to_jpeg(png_bytes: bytes, quality: int) -> bytes:
+    """将无损 PNG 截图编码为 4:4:4 色度采样 JPEG，消除彩色细小文字色散。"""
+    with Image.open(io.BytesIO(png_bytes)) as img:
+        rgb = img.convert("RGB")
+        try:
+            rgb.info.clear()
+            buf = io.BytesIO()
+            rgb.save(
+                buf,
+                format="JPEG",
+                quality=quality,
+                subsampling=0,
+                optimize=True,
+            )
+            return buf.getvalue()
+        finally:
+            rgb.close()
 
 
 @dataclass
@@ -456,15 +478,20 @@ class ImageRenderer:
                     page, viewport, template_name
                 )
 
-            # 截取 JPEG 图片
+            # 先截取无损 PNG，再经 Pillow 以 4:4:4 色度（subsampling=0）编码为高清 JPEG
             screenshot_start = time.monotonic()
             self.logger.info("Capturing screenshot for '%s'", template_name)
-            screenshot_bytes = await page.screenshot(
-                type="jpeg",
-                quality=jpeg_quality,
+            raw_screenshot = await page.screenshot(
+                type="png",
                 full_page=use_full_page,
                 timeout=page_load_timeout_ms,
             )
+            if raw_screenshot.startswith(_PNG_MAGIC):
+                screenshot_bytes = await asyncio.to_thread(
+                    _encode_png_to_jpeg, raw_screenshot, jpeg_quality
+                )
+            else:
+                screenshot_bytes = raw_screenshot
             self.logger.info(
                 "Screenshot captured for '%s' (%s bytes, %.1fs)",
                 template_name,

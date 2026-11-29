@@ -187,7 +187,7 @@ class TestImageRenderer:
             timeout=10000,
         )
         page.screenshot.assert_awaited_once_with(
-            type="jpeg", quality=90, full_page=True, timeout=10000
+            type="png", full_page=True, timeout=10000
         )
         manager.release_page.assert_awaited_once_with(page)
 
@@ -514,7 +514,7 @@ class TestImageRenderer:
         assert (renderer.images_dir / filename).read_bytes() == b"fallback jpeg"
         page.route.assert_awaited_once()
         page.screenshot.assert_awaited_once_with(
-            type="jpeg", quality=90, full_page=True, timeout=3250
+            type="png", full_page=True, timeout=3250
         )
         route.fulfill.assert_not_awaited()
         route.continue_.assert_not_awaited()
@@ -1586,3 +1586,40 @@ class TestImageRenderer:
         assert "family=Test" not in sanitized
         assert "display=swap" not in sanitized
         assert "fonts.googleapis.cn" in sanitized
+
+    @pytest.mark.asyncio
+    async def test_png_screenshot_is_encoded_as_444_jpeg(
+        self,
+        templates_config: TemplatesConfig,
+        render_config: TemplateRenderConfig,
+        tmp_path: Path,
+        logger,
+    ) -> None:
+        """真实 PNG 截图应由 Pillow 转码为 4:4:4 色度采样 JPEG。"""
+        import io
+        from PIL import Image, JpegImagePlugin
+
+        png_buf = io.BytesIO()
+        Image.new("RGB", (64, 48), (220, 38, 38)).save(png_buf, format="PNG")
+        png_bytes = png_buf.getvalue()
+
+        renderer = ImageRenderer(
+            templates_config=templates_config,
+            images_dir=str(tmp_path / "images"),
+            render_config=render_config,
+            logger=logger,
+        )
+        page = AsyncMock()
+        page.on = MagicMock()
+        page.evaluate.side_effect = ["ready", 600]
+        page.screenshot.return_value = png_bytes
+
+        with patch("app.services.renderer.browser_manager") as manager:
+            manager.create_page = AsyncMock(return_value=page)
+            manager.release_page = AsyncMock()
+            jpeg_bytes = await renderer.render_bytes({"title": "PNG2JPEG"}, "test")
+
+        with Image.open(io.BytesIO(jpeg_bytes)) as encoded:
+            assert encoded.format == "JPEG"
+            assert encoded.size == (64, 48)
+            assert JpegImagePlugin.get_sampling(encoded) == 0
