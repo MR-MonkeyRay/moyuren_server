@@ -60,7 +60,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     (cache_dir / "data").mkdir(parents=True, exist_ok=True)
     (cache_dir / "images").mkdir(parents=True, exist_ok=True)
     (cache_dir / "holidays").mkdir(parents=True, exist_ok=True)
-    Path(config.logging.file).parent.mkdir(parents=True, exist_ok=True)
+    if config.logging.file.strip():
+        Path(config.logging.file).parent.mkdir(parents=True, exist_ok=True)
     app.router.routes[:] = [
         route
         for route in app.router.routes

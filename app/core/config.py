@@ -1113,6 +1113,8 @@ class LoggingConfig(BaseModel):
 
     level: str = "INFO"
     file: str = ""
+    max_bytes: int = Field(default=10 * 1024 * 1024, gt=0)
+    backup_count: int = Field(default=5, ge=0)
 
     @field_validator("level")
     @classmethod
