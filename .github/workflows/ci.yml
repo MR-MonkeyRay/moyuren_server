@@ -1,4 +1,6 @@
-name: CI
+# 使用独立显示名称 CI Pipeline，避免触发默认分支旧版 workflow_run(workflows: ["CI"]) 造成重复构建失败；
+# 镜像构建已由本工作流通过 workflow_call 直接调用 docker-publish.yml，手动发布校验按文件名 ci.yml 查询。
+name: CI Pipeline
 
 on:
   push:

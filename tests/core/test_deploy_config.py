@@ -62,6 +62,8 @@ def test_github_workflows_are_valid_yaml_and_pin_node24_shas() -> None:
     ci_raw = (workflows_dir / "ci.yml").read_text(encoding="utf-8")
     assert "gitleaks/gitleaks-action" not in ci_raw
     assert "sha256sum -c -" in ci_raw
+    ci_doc = yaml.safe_load(ci_raw)
+    assert ci_doc["name"] == "CI Pipeline"
 
 
 def test_dockerignore_and_agents_readme_anchors_are_consistent() -> None:
