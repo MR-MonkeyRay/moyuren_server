@@ -16,6 +16,9 @@ on:
         type: string
         default: ''
 
+permissions:
+  contents: read
+
 env:
   GHCR_REGISTRY: ghcr.io
   DOCKERHUB_REGISTRY: docker.io
@@ -69,7 +72,7 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
           # 检查 tag 是否已存在
-          if git tag -l "v$VERSION" | grep -q "v$VERSION"; then
+          if git tag -l "v$VERSION" | grep -q "^v${VERSION}$"; then
             echo "::warning::Tag v$VERSION already exists, skipping tag creation"
             echo "tag_created=false" >> "$GITHUB_OUTPUT"
             exit 0
@@ -104,11 +107,13 @@ jobs:
 
       - name: Validate force publish reason
         if: github.event_name == 'workflow_dispatch' && inputs.force_publish == true
+        env:
+          FORCE_REASON: ${{ inputs.force_reason }}
         run: |
-          if [[ -z "${{ inputs.force_reason }}" ]]; then
+          if [[ -z "${FORCE_REASON}" ]]; then
             echo "::warning::Force publish without reason. Consider providing force_reason for audit trail."
           else
-            echo "Force publish reason: ${{ inputs.force_reason }}"
+            echo "Force publish reason: ${FORCE_REASON}"
           fi
 
       - name: Verify latest CI status for manual publish
@@ -135,20 +140,20 @@ jobs:
           echo "✅ Docker image name validation passed"
 
       - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
+        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ${{ env.GHCR_REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Log in to Docker Hub
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ${{ env.DOCKERHUB_REGISTRY }}
           username: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -156,21 +161,20 @@ jobs:
 
       - name: Generate Docker tags
         id: tags
+        env:
+          COMMIT_SHA: ${{ github.sha }}
+          TAG_CREATED: ${{ needs.create-tag.outputs.tag_created }}
+          ACTUAL_BRANCH: ${{ github.ref_name }}
         run: |
           # 将仓库名转为小写（Docker 要求）
-          IMAGE_NAME_LOWER=$(echo "${{ env.IMAGE_NAME }}" | tr '[:upper:]' '[:lower:]')
-          DOCKERHUB_IMAGE_LOWER=$(echo "${{ env.DOCKERHUB_IMAGE }}" | tr '[:upper:]' '[:lower:]')
+          IMAGE_NAME_LOWER=$(printf '%s' "${IMAGE_NAME}" | tr '[:upper:]' '[:lower:]')
+          DOCKERHUB_IMAGE_LOWER=$(printf '%s' "${DOCKERHUB_IMAGE}" | tr '[:upper:]' '[:lower:]')
 
-          SHORT_SHA=$(echo "${{ github.sha }}" | cut -c1-7)
+          SHORT_SHA="${COMMIT_SHA:0:7}"
 
           # 从 app/__init__.py 读取项目版本号
           PROJECT_VERSION=$(grep -oP '__version__\s*=\s*"\K[^"]+' app/__init__.py || echo "0.0.0")
           echo "Project version: ${PROJECT_VERSION}"
-
-          # 获取 tag_created 状态（仅 main 分支有效）
-          TAG_CREATED="${{ needs.create-tag.outputs.tag_created }}"
-
-          ACTUAL_BRANCH="${{ github.ref_name }}"
           echo "Actual branch: ${ACTUAL_BRANCH}"
 
           # 初始化标签列表
@@ -179,13 +183,13 @@ jobs:
 
           if [[ "${ACTUAL_BRANCH}" == "main" ]]; then
             # main 分支：始终推送 latest
-            GHCR_TAGS="${{ env.GHCR_REGISTRY }}/${IMAGE_NAME_LOWER}:latest"
-            DOCKERHUB_TAGS="${{ env.DOCKERHUB_REGISTRY }}/${DOCKERHUB_IMAGE_LOWER}:latest"
+            GHCR_TAGS="${GHCR_REGISTRY}/${IMAGE_NAME_LOWER}:latest"
+            DOCKERHUB_TAGS="${DOCKERHUB_REGISTRY}/${DOCKERHUB_IMAGE_LOWER}:latest"
 
             # 仅当创建了新 tag 时才推送版本号 tag（防止覆盖旧版本）
             if [[ "${TAG_CREATED}" == "true" ]]; then
-              GHCR_TAGS="${{ env.GHCR_REGISTRY }}/${IMAGE_NAME_LOWER}:v${PROJECT_VERSION},${GHCR_TAGS}"
-              DOCKERHUB_TAGS="${{ env.DOCKERHUB_REGISTRY }}/${DOCKERHUB_IMAGE_LOWER}:v${PROJECT_VERSION},${DOCKERHUB_TAGS}"
+              GHCR_TAGS="${GHCR_REGISTRY}/${IMAGE_NAME_LOWER}:v${PROJECT_VERSION},${GHCR_TAGS}"
+              DOCKERHUB_TAGS="${DOCKERHUB_REGISTRY}/${DOCKERHUB_IMAGE_LOWER}:v${PROJECT_VERSION},${DOCKERHUB_TAGS}"
               echo "New tag created, pushing version tag v${PROJECT_VERSION}"
             else
               echo "::warning::Tag already exists, pushing latest and commit SHA tags to avoid overwriting the version tag"
@@ -193,17 +197,17 @@ jobs:
           else
             # 其他分支（develop 等）：使用版本号+SHA+分支名
             # 清理分支名：将 / 和 _ 替换为 -，截断到 30 字符防止超长
-            BRANCH_SUFFIX=$(echo "${ACTUAL_BRANCH}" | sed 's|/|-|g' | sed 's|_|-|g' | sed 's/[^a-zA-Z0-9._-]/-/g' | cut -c1-30)
+            BRANCH_SUFFIX=$(printf '%s' "${ACTUAL_BRANCH}" | sed 's|/|-|g' | sed 's|_|-|g' | sed 's/[^a-zA-Z0-9._-]/-/g' | cut -c1-30)
 
-            GHCR_TAGS="${{ env.GHCR_REGISTRY }}/${IMAGE_NAME_LOWER}:v${PROJECT_VERSION}-${SHORT_SHA}-${BRANCH_SUFFIX}"
-            GHCR_TAGS="${GHCR_TAGS},${{ env.GHCR_REGISTRY }}/${IMAGE_NAME_LOWER}:latest-${BRANCH_SUFFIX}"
-            DOCKERHUB_TAGS="${{ env.DOCKERHUB_REGISTRY }}/${DOCKERHUB_IMAGE_LOWER}:v${PROJECT_VERSION}-${SHORT_SHA}-${BRANCH_SUFFIX}"
-            DOCKERHUB_TAGS="${DOCKERHUB_TAGS},${{ env.DOCKERHUB_REGISTRY }}/${DOCKERHUB_IMAGE_LOWER}:latest-${BRANCH_SUFFIX}"
+            GHCR_TAGS="${GHCR_REGISTRY}/${IMAGE_NAME_LOWER}:v${PROJECT_VERSION}-${SHORT_SHA}-${BRANCH_SUFFIX}"
+            GHCR_TAGS="${GHCR_TAGS},${GHCR_REGISTRY}/${IMAGE_NAME_LOWER}:latest-${BRANCH_SUFFIX}"
+            DOCKERHUB_TAGS="${DOCKERHUB_REGISTRY}/${DOCKERHUB_IMAGE_LOWER}:v${PROJECT_VERSION}-${SHORT_SHA}-${BRANCH_SUFFIX}"
+            DOCKERHUB_TAGS="${DOCKERHUB_TAGS},${DOCKERHUB_REGISTRY}/${DOCKERHUB_IMAGE_LOWER}:latest-${BRANCH_SUFFIX}"
           fi
 
           # 每次构建都推送不可变的 commit SHA 标签
-          GHCR_TAGS="${GHCR_TAGS},${{ env.GHCR_REGISTRY }}/${IMAGE_NAME_LOWER}:sha-${SHORT_SHA}"
-          DOCKERHUB_TAGS="${DOCKERHUB_TAGS},${{ env.DOCKERHUB_REGISTRY }}/${DOCKERHUB_IMAGE_LOWER}:sha-${SHORT_SHA}"
+          GHCR_TAGS="${GHCR_TAGS},${GHCR_REGISTRY}/${IMAGE_NAME_LOWER}:sha-${SHORT_SHA}"
+          DOCKERHUB_TAGS="${DOCKERHUB_TAGS},${DOCKERHUB_IMAGE_LOWER}:sha-${SHORT_SHA}"
 
           # 合并所有 tags
           ALL_TAGS="${GHCR_TAGS},${DOCKERHUB_TAGS}"
@@ -217,7 +221,7 @@ jobs:
 
       - name: Extract metadata for Docker
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
         with:
           images: |
             ${{ env.GHCR_REGISTRY }}/${{ steps.tags.outputs.image_name }}
@@ -225,7 +229,7 @@ jobs:
 
       # 构建并推送多架构镜像
       - name: Build and push Docker image
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5
         with:
           context: .
           file: docker/Dockerfile
@@ -249,7 +253,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           tag_name: v${{ needs.create-tag.outputs.version }}
           name: v${{ needs.create-tag.outputs.version }}
