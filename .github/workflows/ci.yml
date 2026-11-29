@@ -78,11 +78,51 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Run gitleaks
-        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+      - name: Install and run gitleaks CLI
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITLEAKS_CONFIG: .gitleaks.toml
+          GITLEAKS_VERSION: 8.30.1
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+          GH_EVENT_NAME: ${{ github.event_name }}
+          GH_BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          BIN_DIR="${RUNNER_TEMP}/gitleaks-bin"
+          mkdir -p "${BIN_DIR}"
+          ARCHIVE="${BIN_DIR}/gitleaks.tar.gz"
+          curl -fsSL --retry 5 --retry-all-errors \
+            -o "${ARCHIVE}" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  ${ARCHIVE}" | sha256sum -c -
+          tar -xzf "${ARCHIVE}" -C "${BIN_DIR}" gitleaks
+          chmod +x "${BIN_DIR}/gitleaks"
+          if [ "${GH_EVENT_NAME}" = "pull_request" ] && [ -n "${GH_BASE_REF}" ]; then
+            git fetch --no-tags origin "+refs/heads/${GH_BASE_REF}:refs/remotes/origin/${GH_BASE_REF}"
+            "${BIN_DIR}/gitleaks" git \
+              --config .gitleaks.toml \
+              --gitleaks-ignore-path .gitleaksignore \
+              --redact \
+              --report-format sarif \
+              --report-path results.sarif \
+              --log-opts="origin/${GH_BASE_REF}..HEAD" \
+              .
+          else
+            "${BIN_DIR}/gitleaks" git \
+              --config .gitleaks.toml \
+              --gitleaks-ignore-path .gitleaksignore \
+              --redact \
+              --report-format sarif \
+              --report-path results.sarif \
+              .
+          fi
+
+      - name: Upload gitleaks SARIF report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gitleaks-results-sarif
+          path: results.sarif
+          retention-days: 7
+          if-no-files-found: ignore
 
   publish:
     name: Publish Docker image

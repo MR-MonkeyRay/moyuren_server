@@ -59,6 +59,9 @@ def test_github_workflows_are_valid_yaml_and_pin_node24_shas() -> None:
             if target.startswith("./"):
                 continue
             assert sha_ref_pattern.fullmatch(target), f"{wf.name} unpinned action: {target}"
+    ci_raw = (workflows_dir / "ci.yml").read_text(encoding="utf-8")
+    assert "gitleaks/gitleaks-action" not in ci_raw
+    assert "sha256sum -c -" in ci_raw
 
 
 def test_dockerignore_and_agents_readme_anchors_are_consistent() -> None:
