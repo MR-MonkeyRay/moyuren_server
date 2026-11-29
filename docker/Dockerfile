@@ -1,7 +1,7 @@
 # ============================================
 # 多阶段构建 - 依赖安装阶段
 # ============================================
-FROM python:3.12-slim-bookworm AS builder
+FROM python:3.14-slim-trixie AS builder
 
 WORKDIR /app
 
@@ -18,7 +18,7 @@ RUN python -m venv /opt/venv \
 # ============================================
 # 运行阶段
 # ============================================
-FROM python:3.12-slim-bookworm
+FROM python:3.14-slim-trixie
 
 # 支持自定义 UID/GID 以匹配宿主机用户（解决 bind mount 权限问题）
 ARG UID=1000

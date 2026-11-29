@@ -38,7 +38,7 @@ def test_dockerfile_uses_tini_and_stdout_logging_default() -> None:
     assert "ProxyHandler({})" in dockerfile_text
     assert "fonts-noto-color-emoji" in dockerfile_text
     assert "libatomic1" in dockerfile_text
-    assert "python:3.12-slim-bookworm" in dockerfile_text
+    assert "python:3.14-slim-trixie" in dockerfile_text
 
 
 def test_github_workflows_are_valid_yaml_and_pin_node24_shas() -> None:

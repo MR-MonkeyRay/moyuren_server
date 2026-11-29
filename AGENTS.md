@@ -1,6 +1,6 @@
 # 项目指引
 
-摸鱼日历图片生成服务，使用 Python 3.12、FastAPI、Playwright 和 Jinja2。
+摸鱼日历图片生成服务，使用 Python 3.14、FastAPI、Playwright 和 Jinja2。
 运行、部署、API 与配置详情见 [README.md](README.md)；配置模型见 `app/core/config.py`，仓库配置见 `config.yaml`。
 
 ## 代码入口

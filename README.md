@@ -28,7 +28,7 @@
 
 ### 环境要求
 
-- Python >= 3.12，以及 Playwright Chromium 所需的系统库
+- Python >= 3.12（容器镜像默认使用 Python 3.14 / Debian trixie），以及 Playwright Chromium 所需的系统库
 
 ### 本地运行
 
