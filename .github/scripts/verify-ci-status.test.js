@@ -1,4 +1,6 @@
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const test = require('node:test');
 const verifyCIStatus = require('./verify-ci-status.js');
 
@@ -7,6 +9,18 @@ const passedJobs = [
   { name: 'Test', conclusion: 'success' },
   { name: 'Security Scan', conclusion: 'success' },
 ];
+
+test('REQUIRED_CI_JOBS 与 .github/workflows/ci.yml 中的作业名称保持契约一致', () => {
+  const ciWorkflowPath = path.resolve(__dirname, '..', 'workflows', 'ci.yml');
+  const ciContent = fs.readFileSync(ciWorkflowPath, 'utf8');
+  for (const jobName of verifyCIStatus.REQUIRED_CI_JOBS) {
+    assert.match(
+      ciContent,
+      new RegExp(`^\\s+name:\\s*${jobName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`, 'm'),
+      `ci.yml 缺少必需作业名称: ${jobName}`,
+    );
+  }
+});
 
 for (const scenario of [
   { name: 'CI 全部成功时允许手动发布', conclusion: 'success', allowed: true },

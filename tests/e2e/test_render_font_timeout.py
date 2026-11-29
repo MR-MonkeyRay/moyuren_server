@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import os
 from pathlib import Path
 from typing import cast
 
@@ -35,6 +36,8 @@ async def test_render_aborts_stalled_font_after_readiness_timeout(
 ) -> None:
     """请求的字体一直阻塞时，仍能渲染 JPEG。"""
     if not await _chromium_is_installed():
+        if os.getenv("MOYUREN_REQUIRE_E2E_BROWSER") == "1":
+            pytest.fail("Playwright Chromium is required in CI but not installed")
         pytest.skip("Playwright Chromium is not installed")
 
     font_requested = asyncio.Event()

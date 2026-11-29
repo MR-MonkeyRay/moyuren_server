@@ -703,7 +703,7 @@ class SQLiteBackend:
                 return None
             min_rowid, max_rowid = row[0], row[1]
 
-            rng = random.Random(seed)
+            rng = random.Random(seed)  # nosec B311
             # 尝试最多 10 次随机 rowid 命中
             for _ in range(10):
                 rand_rowid = rng.randint(min_rowid, max_rowid)

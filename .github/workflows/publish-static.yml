@@ -62,9 +62,17 @@ jobs:
           echo "✅ Configuration validation passed"
 
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Generate artifacts
         shell: bash
@@ -72,21 +80,25 @@ jobs:
           set -euo pipefail
           IMAGE_BASE="ghcr.io/${GITHUB_REPOSITORY,,}"
           IMAGE_TAG="sha-${SOURCE_SHA::7}"
-          if docker pull "${IMAGE_BASE}:${IMAGE_TAG}" >/dev/null 2>&1; then
+          if docker pull "${IMAGE_BASE}:${IMAGE_TAG}"; then
             IMAGE="${IMAGE_BASE}:${IMAGE_TAG}"
           else
-            echo "::warning::Image ${IMAGE_BASE}:${IMAGE_TAG} for source commit ${SOURCE_SHA} was not found; falling back to :latest, which may not match the checked-out scripts."
+            echo "::warning::Image ${IMAGE_BASE}:${IMAGE_TAG} for source commit ${SOURCE_SHA} was not found; falling back to :latest with full workspace mounts."
+            docker pull "${IMAGE_BASE}:latest"
             IMAGE="${IMAGE_BASE}:latest"
           fi
           mkdir -p output && chmod 0755 output
           docker run --rm \
-            --init \
             --shm-size=256m \
             --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp \
             -e MOYUREN_PATHS_CACHE_DIR=/tmp/cache \
             -e MOYUREN_LOGGING_FILE= \
             -v "${GITHUB_WORKSPACE}/output:/output" \
+            -v "${GITHUB_WORKSPACE}/app:/app/app:ro" \
             -v "${GITHUB_WORKSPACE}/scripts:/app/scripts:ro" \
+            -v "${GITHUB_WORKSPACE}/templates:/app/templates:ro" \
+            -v "${GITHUB_WORKSPACE}/config.yaml:/app/config.yaml:ro" \
             "${IMAGE}" \
             python scripts/publish_static.py --output /output --base-url "${STATIC_BASE_URL}"
 

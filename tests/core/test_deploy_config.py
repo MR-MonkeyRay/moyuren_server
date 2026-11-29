@@ -37,3 +37,25 @@ def test_dockerfile_uses_tini_and_stdout_logging_default() -> None:
     assert 'ENTRYPOINT ["/usr/bin/tini", "--", "/app/docker-entrypoint.sh"]' in dockerfile_text
     assert "ProxyHandler({})" in dockerfile_text
     assert "fonts-noto-color-emoji" in dockerfile_text
+    assert "libatomic1" in dockerfile_text
+    assert "python:3.12-slim-bookworm" in dockerfile_text
+
+
+def test_github_workflows_are_valid_yaml_and_pin_node24_shas() -> None:
+    """校验所有 GitHub Actions 工作流 YAML 合法且全部使用 40 位 SHA 固定版本。"""
+    import re
+
+    workflows_dir = REPO_ROOT / ".github" / "workflows"
+    workflow_files = sorted(workflows_dir.glob("*.yml"))
+    assert len(workflow_files) == 4
+    uses_pattern = re.compile(r"^\s*-?\s*uses:\s*([^#\s]+)", re.MULTILINE)
+    sha_ref_pattern = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+@[0-9a-f]{40}$")
+    for wf in workflow_files:
+        raw = wf.read_text(encoding="utf-8")
+        doc = yaml.safe_load(raw)
+        assert isinstance(doc, dict) and "jobs" in doc
+        for match in uses_pattern.finditer(raw):
+            target = match.group(1)
+            if target.startswith("./"):
+                continue
+            assert sha_ref_pattern.fullmatch(target), f"{wf.name} unpinned action: {target}"

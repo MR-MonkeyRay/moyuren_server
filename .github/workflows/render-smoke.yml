@@ -1,11 +1,17 @@
 name: Render Smoke Test
 
 on:
+  push:
+    branches: [main, develop]
   pull_request:
     branches: [main, develop]
   workflow_dispatch:
   schedule:
     - cron: '0 0 * * *'  # 每天 UTC 0:00
+
+concurrency:
+  group: render-smoke-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -15,10 +21,12 @@ jobs:
     name: Render E2E Gate (Offline)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
           cache: pip
@@ -27,32 +35,39 @@ jobs:
             requirements-dev.txt
 
       - name: Install dependencies
+        id: pw-version
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt -r requirements-dev.txt
+          PW_VER=$(python -c "import importlib.metadata as m; print(m.version('playwright'))")
+          echo "version=${PW_VER}" >> "$GITHUB_OUTPUT"
 
       - name: Cache Playwright browsers
-        uses: actions/cache@v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('requirements.txt') }}
+          key: playwright-${{ runner.os }}-${{ steps.pw-version.outputs.version }}
 
       - name: Install Playwright Chromium
         run: python -m playwright install --with-deps chromium
 
       - name: Run deterministic E2E render regression tests
-        run: python -m pytest -q tests/e2e/test_render_font_timeout.py
+        env:
+          MOYUREN_REQUIRE_E2E_BROWSER: "1"
+        run: python -m pytest -q -m e2e
 
   render-live-smoke:
     name: Render Live Smoke (External Sources)
     runs-on: ubuntu-latest
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
           cache: pip
@@ -61,15 +76,18 @@ jobs:
             requirements-dev.txt
 
       - name: Install dependencies
+        id: pw-version
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt -r requirements-dev.txt
+          PW_VER=$(python -c "import importlib.metadata as m; print(m.version('playwright'))")
+          echo "version=${PW_VER}" >> "$GITHUB_OUTPUT"
 
       - name: Cache Playwright browsers
-        uses: actions/cache@v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('requirements.txt') }}
+          key: playwright-${{ runner.os }}-${{ steps.pw-version.outputs.version }}
 
       - name: Install Playwright Chromium
         run: python -m playwright install --with-deps chromium
@@ -93,8 +111,9 @@ jobs:
 
       - name: Upload rendered image artifact
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: render-smoke-output
           path: cache/images/*.jpg
           retention-days: 3
+          if-no-files-found: ignore

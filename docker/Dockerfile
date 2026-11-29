@@ -1,7 +1,7 @@
 # ============================================
 # 多阶段构建 - 依赖安装阶段
 # ============================================
-FROM python:3.12-slim AS builder
+FROM python:3.12-slim-bookworm AS builder
 
 WORKDIR /app
 
@@ -18,7 +18,7 @@ RUN python -m venv /opt/venv \
 # ============================================
 # 运行阶段
 # ============================================
-FROM python:3.12-slim
+FROM python:3.12-slim-bookworm
 
 # 支持自定义 UID/GID 以匹配宿主机用户（解决 bind mount 权限问题）
 ARG UID=1000
@@ -34,7 +34,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     MOYUREN_LOGGING_FILE="" \
     TZ=Asia/Shanghai
 
-# 创建用户 + 安装运行时依赖（合并为单层，引入 tini 回收 Chromium 僵尸子进程）
+# 创建用户 + 安装运行时依赖（合并为单层，预装 libatomic1 供 Playwright Node 驱动加载，引入 tini 回收僵尸子进程）
 # hadolint ignore=DL3008
 RUN set -eux; \
     (getent group ${GID} || groupadd -g ${GID} appuser); \
@@ -44,6 +44,7 @@ RUN set -eux; \
         tini \
         ca-certificates \
         gosu \
+        libatomic1 \
         procps \
         tzdata \
         fonts-dejavu-core \

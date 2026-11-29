@@ -1,5 +1,9 @@
-module.exports = async ({ github, context, core }) => {
-  const branch = context.ref.replace('refs/heads/', '');
+const REQUIRED_CI_JOBS = ['Test', 'Security Scan'];
+
+const verifyCIStatus = async ({ github, context, core }) => {
+  const branch = context.ref.startsWith('refs/heads/')
+    ? context.ref.slice('refs/heads/'.length)
+    : context.ref;
   const { data } = await github.rest.actions.listWorkflowRuns({
     owner: context.repo.owner,
     repo: context.repo.repo,
@@ -25,9 +29,12 @@ module.exports = async ({ github, context, core }) => {
     run_id: latest.id,
     per_page: 100,
   });
-  if (!['Test', 'Security Scan'].every(name => jobs.some(job => job.name === name && job.conclusion === 'success'))) {
+  if (!REQUIRED_CI_JOBS.every(name => jobs.some(job => job.name === name && job.conclusion === 'success'))) {
     core.setFailed(`Latest CI checks did not pass. Re-run with force_publish=true to override. ${latest.html_url}`);
     return;
   }
   core.notice(`Latest CI checks passed: ${latest.html_url}`);
 };
+
+verifyCIStatus.REQUIRED_CI_JOBS = REQUIRED_CI_JOBS;
+module.exports = verifyCIStatus;
