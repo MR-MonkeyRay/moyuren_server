@@ -14,7 +14,7 @@ router = APIRouter()
 
 @router.api_route("/metrics", methods=["GET", "HEAD"], include_in_schema=False)
 async def metrics(request: Request) -> Response:
-    """导出专用注册表中的 Prometheus 指标；未启用时与未注册路由一样返回 404。"""
+    """导出进程内 Prometheus 指标（支持常量时间 Bearer 鉴权与 HEAD 探测；未启用时返回 404）。"""
     config = getattr(request.app.state, "config", None)
     if config is None or not config.metrics.enabled:
         raise HTTPException(status_code=404, detail="Not Found")

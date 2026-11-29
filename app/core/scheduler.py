@@ -34,7 +34,7 @@ class TaskScheduler:
         self.logger = logger
         self.timezone = timezone if timezone is not None else get_business_timezone()
 
-        # 使用业务时区和默认任务配置初始化 AsyncIOScheduler
+        # 同一任务最多单实例运行，错过触发在 300s 内补跑一次并合并多次积压
         self.scheduler = AsyncIOScheduler(
             timezone=self.timezone,
             job_defaults={
@@ -71,10 +71,7 @@ class TaskScheduler:
                 hour = hour if hour is not None else 6
                 minute = minute if minute is not None else 0
 
-        # 创建每日执行的 cron 触发器
         trigger = CronTrigger(hour=hour, minute=minute, timezone=self.timezone)
-
-        # 将任务添加到调度器
         self.scheduler.add_job(
             func,
             trigger=trigger,
@@ -134,12 +131,10 @@ class TaskScheduler:
             self.logger.debug("Task scheduler is not running")
 
     def run_job_now(self, job_id: str) -> None:
-        """立即执行已注册的任务。
-
-        创建立即执行的一次性任务，使用已注册任务的同一函数。
+        """按已注册任务的函数创建一次性立即执行任务。
 
         Args:
-            job_id: 要执行的任务 ID。
+            job_id: 已注册任务的 ID。
         """
         try:
             job = self.scheduler.get_job(job_id)

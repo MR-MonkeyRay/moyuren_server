@@ -1,4 +1,4 @@
-"""指标、RSS 订阅源与生成成功通知配置子模块。"""
+"""Prometheus 指标、RSS 订阅与 Webhook 通知配置模型。"""
 
 import os
 from typing import Any, Literal
@@ -17,6 +17,7 @@ def _default_notify_triggers() -> list[NotifyTrigger]:
 class MetricsConfig(BaseModel):
     """Prometheus 指标端点配置。"""
 
+    # 校验报错时隐藏输入原文，防止 token / secret / Webhook URL 随异常日志泄露
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
     enabled: bool = False
@@ -49,7 +50,7 @@ class WebhookConfig(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def resolve_environment_values(cls, value: Any) -> Any:
-        """校验直接值与环境变量名互斥，并解析环境变量。"""
+        """要求 url 与 url_env 二选一必填、secret 与 secret_env 可选互斥，并从进程环境变量读取实际密钥。"""
         if not isinstance(value, dict):
             return value
         data = dict(value)
@@ -92,7 +93,7 @@ class WebhookConfig(BaseModel):
         try:
             parsed = urlsplit(url)
             hostname = parsed.hostname
-            parsed.port
+            parsed.port  # urlsplit 惰性解析端口，显式读取以触发非法端口号的 ValueError
         except ValueError as err:
             raise ValueError("url must be a valid http(s) URL") from err
         if parsed.scheme not in {"http", "https"} or not parsed.netloc or not hostname:
@@ -109,7 +110,7 @@ class WebhookConfig(BaseModel):
 
     @model_validator(mode="after")
     def validate_provider_fields(self) -> "WebhookConfig":
-        """校验提供商特有字段。"""
+        """校验渠道专属必填项（Telegram 必须配置 chat_id）。"""
         if self.type == "telegram" and not self.chat_id:
             raise ValueError("chat_id is required for telegram webhooks")
         return self

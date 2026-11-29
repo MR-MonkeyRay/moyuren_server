@@ -38,15 +38,7 @@ def _get_variant_lock(key: tuple[str, str, int | None]) -> asyncio.Lock:
 
 
 def _get_filename_for_template(images: dict[str, str], template: str | None) -> str | None:
-    """从图片映射中获取指定模板的文件名。
-
-    Args:
-        images: 图片映射 {template_name: filename}
-        template: 模板名，None 表示使用首个可用模板
-
-    Returns:
-        文件名，未找到时返回 None
-    """
+    """从当日图片映射中读取指定模板的文件名；未传 template 时取映射首项。"""
     if not images:
         return None
 
@@ -93,14 +85,7 @@ def _build_cache_headers(
 def _build_simple_response(
     data: DailyDataFile, base_domain: str, template: str | None
 ) -> dict[str, object]:
-    """构建精简响应（encode=json，detail=false）。
-
-    Returns:
-        - date: YYYY-MM-DD
-        - updated: YYYY/MM/DD HH:MM:SS
-        - updated_at: 毫秒级时间戳
-        - image: 完整 URL
-    """
+    """构建精简 JSON 响应（含 date、updated、updated_at、image 主图链接与 variants 变体列表）。"""
     filename = _get_filename_for_template(data.images, template)
     if not filename:
         raise StorageError(
@@ -621,55 +606,39 @@ def _handle_image_response(
 
 @router.get(
     "/moyuren",
+    summary="获取摸鱼日历",
     responses={
-        200: {"description": "Success"},
-        304: {"description": "Not Modified"},
-        400: {"model": ErrorResponse, "description": "Invalid parameters"},
-        404: {"model": ErrorResponse, "description": "Data not found"},
-        503: {"model": ErrorResponse, "description": "Generation in progress"},
+        200: {"description": "成功返回日历 JSON、文本、图片文件或图片 URL"},
+        304: {"description": "内容未变更（命中客户端条件请求缓存）"},
+        400: {"model": ErrorResponse, "description": "日期格式非法或请求参数组合无效"},
+        404: {"model": ErrorResponse, "description": "指定日期数据、模板或历史图片文件不存在"},
+        503: {"model": ErrorResponse, "description": "当前正在生成图片，请按 Retry-After 稍后重试"},
     },
 )
 async def get_moyuren(
     request: Request,
-    date: str | None = Query(None, description="目标日期（YYYY-MM-DD），默认今天"),
+    date: str | None = Query(None, description="目标业务日期（YYYY-MM-DD），默认今天；当天缺数据时自动按需生成"),
     encode: str = Query(
         "json",
-        description="输出格式：json、text、markdown、image、url",
+        description="返回格式：json（元数据/详情）、image（图片二进制）、url（纯文本图片地址）、text、markdown",
         json_schema_extra={"enum": list(get_args(EncodeFormat))},
     ),
-    template: str | None = Query(None, description="模板名，默认使用首个可用模板"),
-    detail: bool = Query(False, description="包含详情字段（仅适用于 encode=json）"),
+    template: str | None = Query(None, description="模板名称；未传时默认取当日首个可用模板"),
+    detail: bool = Query(False, description="是否返回完整日历、新闻、行情与英语详情（仅 encode=json 有效）"),
     format: Annotated[
         ImageFormat | None,
-        Query(description="图片格式，适用于 encode=image 或 encode=url"),
+        Query(description="目标图片编码格式（jpeg/webp，仅 encode=image 或 url 有效，需已在配置中启用）"),
     ] = None,
     width: Annotated[
         int | None,
-        Query(gt=0, description="请求的图片宽度，适用于 encode=image 或 encode=url"),
+        Query(gt=0, description="期望图片像素宽度（仅 encode=image 或 url 有效，自动匹配不小于该值的最小可用宽度且不放大原图）"),
     ] = None,
 ) -> Response:
-    """获取摸鱼日历图片数据或文件。
+    """统一日历查询入口，支持返回 JSON 元数据/详情、直接输出图片或返回文本摘要。
 
-    统一端点，支持多种输出格式和查询参数。
-
-    查询参数：
-        - date: 目标日期（YYYY-MM-DD），默认今天
-        - encode: 输出格式（json/text/markdown/image/url），默认 json
-        - template: 模板名，默认使用首个可用模板
-        - detail: 包含详情字段（仅适用于 encode=json），默认 false
-        - format: 图片和 URL 响应的指定图片格式（jpeg/webp）
-        - width: 图片和 URL 响应的期望图片宽度
-
-    HTTP 缓存：
-        - 历史日期（早于今天）：Cache-Control: immutable
-        - 当天日期：ETag + Last-Modified，支持 304 Not Modified
-
-    Returns:
-        - encode=json: 包含图片元数据的 JSON 响应
-        - encode=text: 纯文本响应
-        - encode=markdown: Markdown 格式响应
-        - encode=image: JPEG 或 WebP 图片文件
-        - encode=url: 所选图片变体的纯文本 URL
+    HTTP 缓存策略：
+        - 当天与历史日期均返回 ETag、Last-Modified 并支持 304 条件请求（encode=image/url 仅校验 ETag）。
+        - 当天响应头为 public, max-age=300, must-revalidate；历史日期为 public, max-age=31536000, immutable。
     """
     logger = logging.getLogger(__name__)
 

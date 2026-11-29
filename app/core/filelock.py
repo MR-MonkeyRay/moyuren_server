@@ -45,7 +45,7 @@ async def run_in_thread_shielded[T](
     而底层 OS 线程仍在后台覆盖目标文件。
 
     Args:
-        func: 待在工作线程执行的同步函数。
+        func: 要在工作线程执行的同步函数。
         *args: 位置参数。
         **kwargs: 关键字参数。
 
@@ -74,8 +74,9 @@ async def async_file_lock(
         poll_interval: 跨进程锁轮询间隔（秒），默认 0.05。
 
     Raises:
+        ValueError: timeout 小于 0 或 poll_interval 小于等于 0。
         FileLockTimeout: 超时未能获取锁。
-        FileLockError: 其他文件锁相关错误。
+        FileLockError: 创建锁目录/文件或调用 flock 失败。
     """
     if timeout < 0:
         raise ValueError(f"timeout must be non-negative, got {timeout}")
@@ -87,6 +88,7 @@ async def async_file_lock(
 
     try:
         lock_path.parent.mkdir(parents=True, exist_ok=True)
+        # 归一化软链接与相对路径，确保指向同一文件的不同 Path 共享同一把进程内锁
         resolved_key = lock_path.resolve()
     except OSError as e:
         raise FileLockError(f"Failed to create lock file {lock_path}: {e}") from e
@@ -125,6 +127,7 @@ async def async_file_lock(
                 if e.errno not in (errno.EWOULDBLOCK, errno.EAGAIN):
                     raise FileLockError(f"Failed to acquire lock {lock_path}: {e}") from e
 
+                # 进程内排队耗时计入总 timeout，剩余时间预算继续用于跨进程 flock 轮询
                 remaining = timeout - (loop.time() - start_time)
                 if remaining <= 0:
                     raise FileLockTimeout(
@@ -136,6 +139,7 @@ async def async_file_lock(
         yield
 
     finally:
+        # 先解内核 flock 并关闭 fd，最后释放进程内锁，避免同进程下一等待者提前自旋
         if acquired and fd is not None:
             try:
                 fcntl.flock(fd, fcntl.LOCK_UN)

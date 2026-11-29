@@ -27,14 +27,17 @@ def check_not_modified(
     *,
     allow_if_modified_since: bool = True,
 ) -> bool:
-    """判断客户端缓存是否仍有效（可返回 304 Not Modified）。
+    """校验条件请求头，判断客户端缓存是否未变更（可返回 304）。
 
     Args:
-        request: FastAPI 请求对象
-        updated_at: 毫秒级更新时间戳
+        request: FastAPI 请求对象。
+        updated_at: 数据毫秒级更新时间戳。
+        identity: 可选资源规格标识（用于区分不同格式/宽度的图片变体 ETag）。
+        allow_if_modified_since: 是否在无 If-None-Match 时回退比较 If-Modified-Since；
+            图片/URL 变体传 False 以强制通过 ETag 精确区分规格。
 
     Returns:
-        True 表示客户端缓存有效，应返回 304
+        命中缓存时返回 True，否则返回 False。
     """
     etag = cache_etag(updated_at, identity)
 

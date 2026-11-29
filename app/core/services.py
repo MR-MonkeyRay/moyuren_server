@@ -1,3 +1,5 @@
+"""挂在 app.state.services 上的类型化服务依赖容器。"""
+
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -18,7 +20,7 @@ if TYPE_CHECKING:
 
 @dataclass
 class AppServices:
-    """应用服务容器 - 类型安全的服务访问"""
+    """应用运行期服务集合；可选数据源或通知未启用时对应字段为 None。"""
 
     data_fetcher: "CachedDataFetcher | None"
     holiday_service: "CachedHolidayService | None"

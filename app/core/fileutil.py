@@ -1,4 +1,4 @@
-"""原子输出文件，权限与普通新建文件一致。"""
+"""临时文件原子替换落盘工具（保持与当前进程 umask 一致的文件权限）。"""
 
 import contextlib
 import os
@@ -10,10 +10,10 @@ from app.core.errors import StorageError
 
 
 def _read_umask() -> int:
-    """读取 Linux umask，且不修改进程全局状态。
+    """无副作用地读取当前进程 umask。
 
-    可移植的回退实现仅在导入时于主线程执行一次。
-    写入方使用缓存的模式位，工作线程永远不会改动 umask。
+    Linux 下直接解析 /proc/self/status；其他平台仅允许在模块导入阶段由主线程
+    回退调用一次 os.umask，后续工作线程直接复用缓存值，避免多线程并发改写全局 umask。
     """
     try:
         for line in Path("/proc/self/status").read_text(encoding="ascii", errors="replace").splitlines():
@@ -37,11 +37,7 @@ def set_output_permissions(path: str | Path) -> None:
 
 
 def write_atomic(path: Path, content: str | bytes, *, fsync: bool = False) -> None:
-    """用 UTF-8 文本或字节原子替换目标文件，任何失败都会清理临时文件。
-
-    父目录必须已存在。文件系统错误向上抛出，由调用方转换为
-    各自的应用异常或按日志策略处理。
-    """
+    """通过同目录临时文件原子替换目标文件（要求父目录已存在），失败时自动清理残留临时文件。"""
     temporary: Path | None = None
     try:
         with tempfile.NamedTemporaryFile(

@@ -23,11 +23,7 @@ class _UnauthorizedError(Exception):
     """鉴权失败内部异常。"""
 
     def __init__(self, message: str) -> None:
-        """初始化鉴权失败异常.
-
-        Args:
-            message: 返回给调用方的鉴权失败说明.
-        """
+        """记录返回给调用方的鉴权失败提示。"""
         self.message = message
         super().__init__(message)
 
@@ -58,9 +54,9 @@ def _auth_error_response(message: str) -> JSONResponse:
     )
 
 
-@router.post("/templates/preview", response_class=Response)
+@router.post("/templates/preview", summary="预览模板渲染效果", response_class=Response)
 async def ops_template_preview(request: Request, body: TemplatePreviewRequest) -> Response:
-    """渲染私有预览：不触发正式生成副作用，也不抓取数据。"""
+    """使用本地缓存或离线样例渲染指定模板并直接返回 JPEG（不联网抓数、不改写正式缓存、不发通知）。"""
     try:
         _verify_api_key(request)
     except _UnauthorizedError as exc:
@@ -117,9 +113,9 @@ async def ops_template_preview(request: Request, body: TemplatePreviewRequest) -
         lock.release()
 
 
-@router.post("/generate")
+@router.post("/generate", summary="手动触发全模板生成")
 async def ops_generate(request: Request) -> JSONResponse:
-    """手动触发图片生成（同步阻塞，需鉴权）。"""
+    """手动触发一次全模板日历生成，等待落盘完成后返回生成结果汇总。"""
     logger = logging.getLogger("moyuren")
 
     try:
@@ -167,12 +163,14 @@ async def ops_generate(request: Request) -> JSONResponse:
         )
 
 
-@router.post("/cache/clean")
+@router.post("/cache/clean", summary="手动清理过期缓存")
 async def ops_cache_clean(
     request: Request,
-    keep_days: int | None = Query(None, description="保留最近 N 天的数据"),
+    keep_days: int | None = Query(
+        None, description="保留最近 N 天的缓存（正整数，默认使用 cache.retain_days）"
+    ),
 ) -> JSONResponse:
-    """清理过期缓存文件（需鉴权）。"""
+    """清理过期数据、图片（含多格式/尺寸变体）与远程渲染资源缓存，并按单日配额裁剪旧图。"""
     logger = logging.getLogger("moyuren")
 
     try:

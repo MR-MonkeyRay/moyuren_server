@@ -98,17 +98,7 @@ class SchedulerConfig(BaseModel):
     @field_validator("daily_times")
     @classmethod
     def validate_daily_times(cls, value: list[str]) -> list[str]:
-        """校验每日调度时间列表.
-
-        Args:
-            value: 配置中的 HH:MM 时间字符串列表.
-
-        Returns:
-            去除首尾空白后的时间字符串列表.
-
-        Raises:
-            ValueError: 任一时间不符合 HH:MM 格式时抛出.
-        """
+        """去除首尾空白并校验每项均为 24 小时制 HH:MM 格式。"""
         if not value:
             return value
         normalized: list[str] = []
@@ -122,31 +112,14 @@ class SchedulerConfig(BaseModel):
     @field_validator("minute_of_hour")
     @classmethod
     def validate_minute_of_hour(cls, value: int) -> int:
-        """校验小时调度的分钟值.
-
-        Args:
-            value: 每小时触发任务的分钟数.
-
-        Returns:
-            通过校验的分钟数.
-
-        Raises:
-            ValueError: 分钟数不在 0 到 59 范围内时抛出.
-        """
+        """要求每小时触发分钟数在 0–59 之间。"""
         if value < 0 or value > 59:
             raise ValueError("minute_of_hour must be between 0 and 59")
         return value
 
     @model_validator(mode="after")
     def validate_mode_specific(self) -> "SchedulerConfig":
-        """校验调度模式相关的必填配置.
-
-        Returns:
-            当前调度配置实例.
-
-        Raises:
-            ValueError: daily 模式下未配置 daily_times 时抛出.
-        """
+        """daily 模式下要求 daily_times 非空。"""
         if self.mode == "daily" and not self.daily_times:
             raise ValueError("daily_times cannot be empty when mode is daily")
         return self
@@ -163,17 +136,7 @@ class CacheConfig(BaseModel):
     @field_validator("retain_days")
     @classmethod
     def validate_retain_days(cls, value: int) -> int:
-        """校验缓存保留天数.
-
-        Args:
-            value: 缓存保留天数.
-
-        Returns:
-            通过校验的保留天数.
-
-        Raises:
-            ValueError: 保留天数小于等于 0 时抛出.
-        """
+        """要求缓存保留天数为正整数。"""
         if value <= 0:
             raise ValueError("retain_days must be positive")
         return value
@@ -181,17 +144,7 @@ class CacheConfig(BaseModel):
     @field_validator("max_images_per_template_per_day")
     @classmethod
     def validate_max_images_per_template_per_day(cls, value: int) -> int:
-        """校验每个模板每天保留的最大图片数.
-
-        Args:
-            value: 每个模板每天保留的最大图片数.
-
-        Returns:
-            通过校验的最大图片数.
-
-        Raises:
-            ValueError: 最大图片数小于 1 时抛出.
-        """
+        """要求单模板每日最多保留图片数不少于 1。"""
         if value < 1:
             raise ValueError("max_images_per_template_per_day must be at least 1")
         return value
@@ -219,17 +172,7 @@ class LoggingConfig(BaseModel):
     @field_validator("level")
     @classmethod
     def validate_level(cls, value: str) -> str:
-        """校验并规范化日志级别.
-
-        Args:
-            value: 配置中的日志级别.
-
-        Returns:
-            大写形式的日志级别.
-
-        Raises:
-            ValueError: 日志级别不在允许集合内时抛出.
-        """
+        """校验日志级别并统一转为大写。"""
         valid_levels = {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
         if value.upper() not in valid_levels:
             raise ValueError(f"must be one of {valid_levels}")
@@ -247,18 +190,7 @@ class TimezoneConfig(BaseModel):
     @field_validator("business", "display")
     @classmethod
     def validate_timezone(cls, value: str, info: ValidationInfo) -> str:
-        """校验业务时区和展示时区配置.
-
-        Args:
-            value: 时区名称, UTC 偏移量或 display 字段允许的 local.
-            info: Pydantic 字段校验上下文.
-
-        Returns:
-            通过校验的时区配置值.
-
-        Raises:
-            ValueError: 时区名称或 UTC 偏移量非法时抛出.
-        """
+        """校验时区：支持 IANA 时区名、UTC±HH[:MM]（0–14 小时），display 额外支持 local。"""
         if value.lower() == "local":
             if info.field_name == "display":
                 return "local"
@@ -288,7 +220,11 @@ class TimezoneConfig(BaseModel):
 
 
 class _FilteredEnvSettingsSource(PydanticBaseSettingsSource):
-    """仅保留带前缀且对应已知配置段或其直接字段的环境变量名。"""
+    """过滤环境变量，仅放行匹配 MOYUREN_<段名> 或 MOYUREN_<段名>_<字段名> 的已知配置项。
+
+    AppConfig 启用了 extra="forbid"，而 Webhook 等模块常使用 MOYUREN_WECOM_WEBHOOK_URL
+    等同前缀自定义变量；此处白名单过滤可防止自定义变量被误判为未知顶层配置段。
+    """
 
     def __init__(self, source: EnvSettingsSource) -> None:
         super().__init__(source.settings_cls)
@@ -358,13 +294,13 @@ class AppConfig(BaseSettings):
 
     @model_validator(mode="after")
     def validate_unique_source_types(self) -> "AppConfig":
-        """校验数据源类型唯一.
-
-        Returns:
-            当前应用配置实例.
+        """校验数据源类型不重复，并在未显式配置 holiday 时自动补入默认节假日源。
 
         Raises:
-            ValueError: 存在重复的数据源类型时抛出.
+            ValueError: 存在重复的数据源类型。
+
+        Side Effects:
+            data_sources 未包含 holiday 时追加默认 HolidaySource()。
         """
         source_types = [source.type for source in self.data_sources]
         if len(set(source_types)) != len(source_types):
@@ -383,18 +319,8 @@ class AppConfig(BaseSettings):
         dotenv_settings: PydanticBaseSettingsSource,
         file_secret_settings: PydanticBaseSettingsSource,
     ) -> tuple[PydanticBaseSettingsSource, ...]:
-        """定义应用配置来源优先级.
-
-        Args:
-            settings_cls: Pydantic settings 类.
-            init_settings: 初始化参数配置源.
-            env_settings: 环境变量配置源.
-            dotenv_settings: .env 文件配置源.
-            file_secret_settings: 文件 secret 配置源.
-
-        Returns:
-            按优先级排列的配置源元组.
-        """
+        """定义配置覆盖优先级：进程环境变量 > .env > YAML 初始化参数 > 文件 secret。"""
+        # from_yaml 通过 cls(**data) 走 init_settings 传入，置于 env/.env 之后实现环境变量覆盖 YAML
         return (
             _FilteredEnvSettingsSource(cast(EnvSettingsSource, env_settings)),
             _FilteredEnvSettingsSource(cast(EnvSettingsSource, dotenv_settings)),
@@ -403,30 +329,24 @@ class AppConfig(BaseSettings):
         )
 
     def get_source(self, source_type: type[T]) -> T | None:
-        """按配置类型获取已启用的数据源.
-
-        Args:
-            source_type: 目标数据源配置类.
-
-        Returns:
-            匹配且 enabled 为 True 的数据源配置, 否则返回 None.
-        """
+        """返回指定类型且已启用的数据源配置；未配置或已禁用时返回 None。"""
         for source in self.data_sources:
             if isinstance(source, source_type):
                 return source if source.enabled else None
         return None
 
     def get_templates_config(self) -> TemplatesConfig:
-        """获取模板配置并按需发现模板文件.
+        """获取模板配置，按需执行首次扫描或节流热重载。
 
         Returns:
-            已填充 items 且 default 合法的模板配置.
+            已填充 items 且 default 合法的模板配置。
 
         Raises:
-            ValueError: default 指向不存在的模板名称时抛出.
+            ValueError: 模板目录不存在、无有效模板，或 default 指向不存在的模板。
 
         Side Effects:
-            当 templates.items 为空时执行模板发现并写回 self.templates.items.
+            首次调用填充 self.templates.items；开启 hot_reload 且到达检查间隔时，
+            若目录指纹变化则以严格模式重扫（任一模板出错保留旧列表），原 default 被删时自动回退至首个模板。
         """
         from app.services.template_discovery import TemplateDiscovery
 
@@ -483,17 +403,17 @@ class AppConfig(BaseSettings):
 
     @classmethod
     def from_yaml(cls, path: str = "config.yaml") -> "AppConfig":
-        """从 YAML 文件加载并校验应用配置.
+        """从 YAML 加载主配置，并按优先级合并进程环境变量与 .env 覆盖项。
 
         Args:
-            path: 配置文件路径.
+            path: 配置文件路径。
 
         Returns:
-            应用配置实例.
+            校验通过的应用配置实例。
 
         Raises:
-            FileNotFoundError: 配置文件不存在时抛出.
-            ValueError: YAML 格式非法, 内容为空或配置校验失败时抛出.
+            FileNotFoundError: 配置文件不存在。
+            ValueError: YAML 语法错误、内容为空或字段校验失败。
         """
         config_path = Path(path)
         if not config_path.exists():

@@ -29,7 +29,7 @@ ET.register_namespace("atom", _ATOM_NAMESPACE)
 
 @dataclass(frozen=True)
 class _FeedItem:
-    """已校验的元数据与图片大小，在事件循环外收集。"""
+    """工作线程预加载的单日 RSS 条目元数据与原图字节大小。"""
 
     data: DailyDataFile
     filename: str
@@ -87,7 +87,7 @@ def _load_items(
 
 
 def _description(item: _FeedItem, image_url: str) -> str:
-    """先对源文本做 HTML 转义，再由 XML 序列化处理外层转义。"""
+    """拼装 RSS 条目内嵌 HTML 摘要（源文本先做 HTML 转义，外层再由 ElementTree 完成 XML 转义）。"""
     data = item.data
     parts = [
         f'<img src="{html.escape(_clean_text(image_url), quote=True)}" '
@@ -108,7 +108,7 @@ def _description(item: _FeedItem, image_url: str) -> str:
 
 
 def _ttl(scheduler: SchedulerConfig) -> int | None:
-    """调度间隔明确时，以分钟数输出 RSS ttl。"""
+    """根据定时更新周期推算阅读器建议刷新间隔（分钟）；每日多时刻模式返回 None。"""
     if scheduler.mode == "hourly":
         return 60
     if scheduler.mode == "daily" and len(scheduler.daily_times) == 1:
@@ -169,7 +169,12 @@ async def _require_enabled(request: Request) -> None:
         raise HTTPException(status_code=404, detail="Not Found")
 
 
-@router.get("/feed.xml", response_class=Response, dependencies=[Depends(_require_enabled)])
+@router.get(
+    "/feed.xml",
+    summary="获取 RSS 2.0 订阅源",
+    response_class=Response,
+    dependencies=[Depends(_require_enabled)],
+)
 @router.head(
     "/feed.xml", response_class=Response, include_in_schema=False,
     dependencies=[Depends(_require_enabled)],
@@ -179,7 +184,7 @@ async def get_feed(
     template: str | None = Query(None, description="模板名称，默认使用配置的默认模板"),
     limit: int | None = Query(None, ge=1, description="条目数量，上限为 feed.max_items"),
 ) -> Response:
-    """以 RSS 返回最近图片，支持条件 GET 与 HEAD。"""
+    """按日期倒序输出最近每日日历图片的 RSS 2.0 订阅源，支持条件请求与 HEAD。"""
     config: AppConfig = request.app.state.config
     selected_limit = config.feed.max_items if limit is None else limit
     if selected_limit > config.feed.max_items:

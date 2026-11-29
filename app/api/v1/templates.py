@@ -13,9 +13,13 @@ from app.services.calendar import today_business
 router = APIRouter(prefix="/api/v1", tags=["templates"])
 
 
-@router.get("/templates", response_model=dict[str, list[TemplateListItemResponse]])
+@router.get(
+    "/templates",
+    summary="获取可用模板列表",
+    response_model=dict[str, list[TemplateListItemResponse]],
+)
 async def get_templates(request: Request) -> JSONResponse:
-    """获取支持的模板列表。"""
+    """返回全部已发现模板的元数据及当日已生成的图片 URL（只读当日 JSON，不触发按需渲染）。"""
     config = request.app.state.config
     base_domain = config.server.base_domain.rstrip("/")
     templates_config = await asyncio.to_thread(config.get_templates_config)
