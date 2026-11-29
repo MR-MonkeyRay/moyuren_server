@@ -1546,3 +1546,95 @@ class TestGenerateAndSaveImageNormalFlow:
         # render 应只调用一次（渲染缺失模板）
         image_renderer.render.assert_awaited_once()
 
+
+    @pytest.mark.asyncio
+    async def test_concurrent_multi_template_render_respects_semaphore_and_batches_single_write(
+        self, tmp_path: Path
+    ) -> None:
+        """多模板渲染应遵守 max_concurrent_renders 上限并合并为一次原子数据写入。"""
+        from datetime import date
+        from app.models.schemas import DailyDataFile
+        from app.core.config import TemplateRenderConfig
+
+        cache_dir = tmp_path / "cache"
+        (cache_dir / "data").mkdir(parents=True, exist_ok=True)
+        images_dir = cache_dir / "images"
+        images_dir.mkdir(parents=True, exist_ok=True)
+        business_date = date(2026, 2, 5)
+
+        render_cfg = TemplateRenderConfig(max_concurrent_renders=2)
+        templates_config = SimpleNamespace(
+            items=[
+                SimpleNamespace(name="tpl_a"),
+                SimpleNamespace(name="tpl_b"),
+                SimpleNamespace(name="tpl_c"),
+            ],
+            config=render_cfg,
+        )
+        config = MagicMock()
+        config.paths = SimpleNamespace(cache_dir=str(cache_dir))
+        config.get_templates_config.return_value = templates_config
+
+        in_flight = 0
+        peak_in_flight = 0
+
+        async def fake_render(
+            _data: dict[str, Any],
+            template_name: str | None = None,
+            *,
+            now: datetime | None = None,
+        ) -> str:
+            nonlocal in_flight, peak_in_flight
+            in_flight += 1
+            peak_in_flight = max(peak_in_flight, in_flight)
+            await asyncio.sleep(0.02)
+            in_flight -= 1
+            fname = f"{template_name}_20260205.jpg"
+            (images_dir / fname).write_bytes(b"img")
+            return fname
+
+        data_computer = MagicMock()
+        data_computer.compute.return_value = {"date": {"week_cn": "星期四", "lunar_date": "正月初八"}}
+        image_renderer = SimpleNamespace(render=AsyncMock(side_effect=fake_render))
+        app = _build_app(
+            config,
+            _build_services(
+                data_computer=data_computer,
+                image_renderer=image_renderer,
+                cache_cleaner=MagicMock(),
+            ),
+            MagicMock(),
+        )
+
+        @asynccontextmanager
+        async def _fake_file_lock(*args: object, **kwargs: object) -> AsyncIterator[None]:
+            yield
+
+        from app.services.generator import _update_data_file as real_update_data_file
+
+        update_spy = AsyncMock(side_effect=real_update_data_file)
+        with (
+            patch("app.services.generator.async_file_lock", new=_fake_file_lock),
+            patch(
+                "app.services.generator.now_business",
+                return_value=datetime.combine(business_date, time(12), tzinfo=timezone.utc),
+            ),
+            patch(
+                "app.services.generator._fetch_all_data_parallel",
+                new=AsyncMock(return_value={}),
+            ),
+            patch("app.services.generator.generate_variants", return_value=[]),
+            patch("app.services.generator._update_data_file", new=update_spy),
+            patch("app.services.generator._schedule_cache_cleanup"),
+        ):
+            results = await generate_and_save_image(app)
+
+        assert peak_in_flight == 2
+        assert results == {
+            "tpl_a": "tpl_a_20260205.jpg",
+            "tpl_b": "tpl_b_20260205.jpg",
+            "tpl_c": "tpl_c_20260205.jpg",
+        }
+        update_spy.assert_awaited_once()
+        stored = DailyDataFile.load(cache_dir / "data" / "2026-02-05.json")
+        assert stored.images == results

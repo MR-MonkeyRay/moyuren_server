@@ -180,7 +180,7 @@ class CacheConfig(BaseModel):
 class OpsConfig(BaseModel):
     """运维配置。"""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
     api_key: str = ""
     preview_wait_timeout_sec: float = Field(default=2.0, gt=0, allow_inf_nan=False)
@@ -806,6 +806,7 @@ class TemplateRenderConfig(BaseModel):
 
     device_scale_factor: int = 3
     jpeg_quality: int = 100
+    max_concurrent_renders: int = Field(default=2, ge=1, le=8, strict=True)
     output_formats: list[Literal["jpeg", "webp"]] = ["jpeg"]
     output_widths: list[int] = Field(default_factory=list)
     webp_quality: int = Field(default=85, ge=1, le=100, strict=True)
@@ -1239,7 +1240,10 @@ class _FilteredEnvSettingsSource(PydanticBaseSettingsSource):
 class MetricsConfig(BaseModel):
     """Prometheus 指标端点配置。"""
 
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
     enabled: bool = False
+    auth_token: str = ""
 
 
 class FeedConfig(BaseModel):

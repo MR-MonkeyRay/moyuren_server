@@ -40,6 +40,11 @@ async def get_templates(request: Request) -> JSONResponse:
             "description": item.description,
             "image": image_url,
             "show_daily_english": item.show_daily_english,
+            "show_news": (
+                item.show_news
+                if isinstance(getattr(item, "show_news", None), bool)
+                else True
+            ),
         })
 
     return JSONResponse(

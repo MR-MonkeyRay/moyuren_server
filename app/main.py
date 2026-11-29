@@ -1,6 +1,7 @@
 """摸鱼日历 API 服务入口。"""
 
 import asyncio
+import logging
 import os
 import contextlib
 from collections.abc import AsyncIterator
@@ -27,7 +28,13 @@ from app.core.bootstrap import (
     warmup_daily_cache,
 )
 from app.core.config import load_config
-from app.core.errors import AppError, GenerationBusyError, error_response, get_http_status
+from app.core.errors import (
+    AppError,
+    ErrorCode,
+    GenerationBusyError,
+    error_response,
+    get_http_status,
+)
 from app.core.logging import setup_logging
 from app.core.network import httpx_client_kwargs, safe_exception_for_log
 from app.core.scheduler import TaskScheduler
@@ -220,6 +227,28 @@ async def app_error_handler(request: Request, exc: Exception) -> JSONResponse:
     return JSONResponse(
         status_code=get_http_status(exc.code),
         content=error_response(exc.code, exc.message),
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    """兜底未捕获异常，记录脱敏日志并返回标准结构化 500 JSON。"""
+    logger = getattr(request.app.state, "logger", None) or logging.getLogger("moyuren")
+    proxy_url = getattr(
+        getattr(getattr(request.app.state, "config", None), "network", None),
+        "proxy_url",
+        None,
+    )
+    logger.error(
+        "Unhandled request error on %s %s: %s",
+        request.method,
+        request.url.path,
+        safe_exception_for_log(exc, proxy_url),
+    )
+    return JSONResponse(
+        status_code=get_http_status(ErrorCode.INTERNAL_ERROR),
+        content=error_response(ErrorCode.INTERNAL_ERROR, "Internal server error"),
+        headers={"Cache-Control": "no-store"},
     )
 
 
@@ -230,12 +259,16 @@ app = FastAPI(
     lifespan=lifespan,
 )
 app.add_exception_handler(AppError, app_error_handler)
+app.add_exception_handler(Exception, unhandled_exception_handler)
 
 
 @app.api_route("/healthz", methods=["GET", "HEAD"])
-async def healthz() -> dict[str, str]:
+async def healthz() -> JSONResponse:
     """返回存活检查状态。"""
-    return {"status": "ok"}
+    return JSONResponse(
+        content={"status": "ok"},
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @app.api_route("/readyz", methods=["GET", "HEAD"])
@@ -266,6 +299,7 @@ async def readyz(request: Request) -> JSONResponse:
     return JSONResponse(
         content={"status": status if can_serve else "not_ready", "checks": checks},
         status_code=200 if can_serve else 503,
+        headers={"Cache-Control": "no-store"},
     )
 
 

@@ -228,6 +228,7 @@ class ImageRenderer:
         render_config: TemplateRenderConfig,
         logger: logging.Logger,
         proxy_url: str | None = None,
+        http_client: httpx.AsyncClient | None = None,
     ) -> None:
         """初始化图片渲染器。
 
@@ -237,6 +238,7 @@ class ImageRenderer:
             render_config: 渲染配置，包含视口和画质设置。
             logger: 用于记录渲染状态的日志实例。
             proxy_url: 可选的远程渲染资源出站代理 URL。
+            http_client: 可选的应用级共享异步 HTTP 客户端。
         """
         self.templates_config = templates_config
         self.images_dir = Path(images_dir)
@@ -246,6 +248,7 @@ class ImageRenderer:
         self.resource_cache_dir = self.images_dir.parent / "render_resources"
         self._render_degraded: bool = False
         self._proxy_url = proxy_url
+        self._http_client = http_client
         self.local_fonts_dir = Path(render_config.local_fonts_dir).resolve()
         self._local_font_cache: dict[str, bytes] = {}
         self._local_fonts_available = (self.local_fonts_dir / "fonts.css").is_file()
@@ -1173,75 +1176,112 @@ class ImageRenderer:
             raise RenderResourceRedirectError(
                 "Render resource URL is not allowed"
             )
+        redirect_limit = (
+            self.render_config.remote_resource_max_redirects
+            if max_redirects is None
+            else max_redirects
+        )
+        if self._http_client is not None:
+            return await self._stream_remote_resource(
+                self._http_client,
+                url=url,
+                timeout=timeout,
+                request_headers=request_headers,
+                blocked_urls=blocked_urls,
+                redirect_limit=redirect_limit,
+                max_size=max_size,
+                explicit_stream_options=True,
+            )
         async with create_async_client(
             timeout=httpx.Timeout(timeout),
             follow_redirects=False,
             proxy_url=self._proxy_url,
         ) as client:
-            current_url = url
-            redirect_limit = (
-                self.render_config.remote_resource_max_redirects
-                if max_redirects is None
-                else max_redirects
+            return await self._stream_remote_resource(
+                client,
+                url=url,
+                timeout=timeout,
+                request_headers=request_headers,
+                blocked_urls=blocked_urls,
+                redirect_limit=redirect_limit,
+                max_size=max_size,
+                explicit_stream_options=False,
             )
-            for redirect_count in range(redirect_limit + 1):
-                async with client.stream(
-                    "GET", current_url, headers=request_headers
-                ) as response:
-                    location = response.headers.get("location")
-                    if response.is_redirect and location:
-                        if redirect_count >= redirect_limit:
-                            self.logger.warning(
-                                "Render resource redirect limit exceeded: %s",
-                                self._sanitize_url_for_log(current_url),
-                            )
-                            raise RenderResourceRedirectError(
-                                "Render resource redirect limit exceeded"
-                            )
-                        next_url = urljoin(current_url, location)
-                        if not self._is_allowed_resource_url(next_url):
-                            self._log_blocked_resource(
-                                next_url,
-                                blocked_urls if blocked_urls is not None else set(),
-                            )
-                            raise RenderResourceRedirectError(
-                                "Render resource redirect target blocked"
-                            )
-                        current_url = next_url
-                        continue
 
-                    response.raise_for_status()
-                    content_type = response.headers.get(
-                        "content-type"
-                    ) or self._guess_content_type(current_url)
+    async def _stream_remote_resource(
+        self,
+        client: httpx.AsyncClient,
+        *,
+        url: str,
+        timeout: float,
+        request_headers: dict[str, str] | None,
+        blocked_urls: set[str] | None,
+        redirect_limit: int,
+        max_size: int,
+        explicit_stream_options: bool,
+    ) -> tuple[str, bytes]:
+        """在指定客户端上流式下载远程资源并逐跳校验重定向与体积。"""
+        current_url = url
+        stream_kwargs: dict[str, Any] = {"headers": request_headers}
+        if explicit_stream_options:
+            stream_kwargs["timeout"] = httpx.Timeout(timeout)
+            stream_kwargs["follow_redirects"] = False
+        for redirect_count in range(redirect_limit + 1):
+            async with client.stream("GET", current_url, **stream_kwargs) as response:
+                location = response.headers.get("location")
+                if response.is_redirect and location:
+                    if redirect_count >= redirect_limit:
+                        self.logger.warning(
+                            "Render resource redirect limit exceeded: %s",
+                            self._sanitize_url_for_log(current_url),
+                        )
+                        raise RenderResourceRedirectError(
+                            "Render resource redirect limit exceeded"
+                        )
+                    next_url = urljoin(current_url, location)
+                    if not self._is_allowed_resource_url(next_url):
+                        self._log_blocked_resource(
+                            next_url,
+                            blocked_urls if blocked_urls is not None else set(),
+                        )
+                        raise RenderResourceRedirectError(
+                            "Render resource redirect target blocked"
+                        )
+                    current_url = next_url
+                    continue
 
-                    content_length = response.headers.get("content-length")
-                    if content_length is not None:
-                        try:
-                            length = int(content_length)
-                        except ValueError:
-                            pass  # content-length 非数值，改在流式传输过程中强制校验
-                        else:
-                            if length > max_size:
-                                raise ValueError(
-                                    f"Remote resource too large: content-length {content_length} exceeds limit {max_size} bytes"
-                                )
+                response.raise_for_status()
+                content_type = response.headers.get(
+                    "content-type"
+                ) or self._guess_content_type(current_url)
 
-                    chunks: list[bytes] = []
-                    total_size = 0
-                    async for chunk in response.aiter_bytes():
-                        total_size += len(chunk)
-                        if total_size > max_size:
+                content_length = response.headers.get("content-length")
+                if content_length is not None:
+                    try:
+                        length = int(content_length)
+                    except ValueError:
+                        pass  # content-length 非数值，改在流式传输过程中强制校验
+                    else:
+                        if length > max_size:
                             raise ValueError(
-                                f"Remote resource too large: exceeds limit {max_size} bytes"
+                                f"Remote resource too large: content-length {content_length} exceeds limit {max_size} bytes"
                             )
-                        chunks.append(chunk)
-                    body = b"".join(chunks)
-                    return content_type, body
 
-            raise RenderResourceRedirectError(
-                "Render resource redirect limit exceeded"
-            )
+                chunks: list[bytes] = []
+                total_size = 0
+                async for chunk in response.aiter_bytes():
+                    total_size += len(chunk)
+                    if total_size > max_size:
+                        raise ValueError(
+                            f"Remote resource too large: exceeds limit {max_size} bytes"
+                        )
+                    chunks.append(chunk)
+                body = b"".join(chunks)
+                return content_type, body
+
+        raise RenderResourceRedirectError(
+            "Render resource redirect limit exceeded"
+        )
 
     def _cached_resource_headers(
         self, ttl: int, resource_type: str, content_type: str

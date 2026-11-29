@@ -569,50 +569,102 @@ class ImageGenerator:
                 template_data = services.data_computer.compute(raw_data, now=now)
                 logger.info("Template data computed")
 
-                # 3. 逐个渲染模板并更新数据文件
-                # TODO: 模板数量增加时，考虑使用 asyncio.gather 并行渲染
+                # 3. 受限并发渲染多模板并合并原子写入数据文件
                 results: dict[str, str] = dict(pre_cached)
                 failed_templates: list[str] = []
-                for template_item in templates_to_render:
+                raw_conc = getattr(
+                    getattr(templates_config, "config", None),
+                    "max_concurrent_renders",
+                    2,
+                )
+                max_conc = (
+                    raw_conc
+                    if isinstance(raw_conc, int)
+                    and not isinstance(raw_conc, bool)
+                    and raw_conc >= 1
+                    else 2
+                )
+                render_semaphore = asyncio.Semaphore(max_conc)
+
+                async def _render_single_template(
+                    template_item: Any,
+                ) -> tuple[str, str | None, list[ImageVariant]]:
                     tname = template_item.name
+                    async with render_semaphore:
+                        try:
+                            t_start = time.monotonic()
+                            try:
+                                filename = await services.image_renderer.render(
+                                    template_data,
+                                    template_name=tname,
+                                    now=now,
+                                )
+                            finally:
+                                record_render_duration(tname, time.monotonic() - t_start)
+                            t_elapsed = time.monotonic() - t_start
+                            logger.info(
+                                "Image rendered for '%s': %s (%.1fs)",
+                                tname,
+                                filename,
+                                t_elapsed,
+                            )
+
+                            image_variants: list[ImageVariant] = []
+                            try:
+                                image_variants = await _run_in_thread_shielded(
+                                    generate_variants,
+                                    images_dir / filename,
+                                    templates_config.config,
+                                    logger,
+                                )
+                            except Exception as exc:
+                                logger.warning(
+                                    "Image variants failed for '%s': %s", tname, exc
+                                )
+                            return tname, filename, image_variants
+                        except Exception:
+                            logger.exception("Failed to render template '%s'", tname)
+                            return tname, None, []
+
+                render_outcomes = await asyncio.gather(
+                    *(_render_single_template(item) for item in templates_to_render)
+                )
+                newly_rendered: dict[str, str] = {}
+                newly_variants: dict[str, list[ImageVariant]] = {}
+                for tname, filename, image_variants in render_outcomes:
+                    if filename is None:
+                        failed_templates.append(tname)
+                    else:
+                        newly_rendered[tname] = filename
+                        newly_variants[tname] = image_variants
+
+                if newly_rendered:
                     try:
-                        t_start = time.monotonic()
-                        try:
-                            filename = await services.image_renderer.render(
-                                template_data,
-                                template_name=tname,
-                                now=now,
-                            )
-                        finally:
-                            record_render_duration(tname, time.monotonic() - t_start)
-                        t_elapsed = time.monotonic() - t_start
-                        logger.info("Image rendered for '%s': %s (%.1fs)", tname, filename, t_elapsed)
-
-                        image_variants: list[ImageVariant] = []
-                        try:
-                            image_variants = await _run_in_thread_shielded(
-                                generate_variants, images_dir / filename, templates_config.config, logger,
-                            )
-                        except Exception as exc:
-                            logger.warning("Image variants failed for '%s': %s", tname, exc)
-
-                        notification_data = await _update_data_file(
-                            data_dir=str(data_dir),
-                            filename=filename,
-                            template_data=template_data,
-                            raw_data=raw_data,
-                            config=config,
-                            template_name=tname,
-                            now=now,
-                            image_variants=image_variants,
-                        )
-                        results[tname] = filename
-                        self._notification_images[tname] = filename
+                        first_tname, first_filename = next(iter(newly_rendered.items()))
+                        update_kwargs: dict[str, Any] = {
+                            "data_dir": str(data_dir),
+                            "filename": first_filename,
+                            "template_data": template_data,
+                            "raw_data": raw_data,
+                            "config": config,
+                            "template_name": first_tname,
+                            "now": now,
+                            "image_variants": newly_variants[first_tname],
+                        }
+                        if len(newly_rendered) > 1:
+                            update_kwargs["batch_images"] = dict(newly_rendered)
+                            update_kwargs["batch_variants"] = dict(newly_variants)
+                        notification_data = await _update_data_file(**update_kwargs)
+                        results.update(newly_rendered)
+                        self._notification_images.update(newly_rendered)
                         if isinstance(notification_data, dict):
                             self._notification_data = notification_data
                     except Exception:
-                        logger.exception("Failed to render template '%s'", tname)
-                        failed_templates.append(tname)
+                        logger.exception(
+                            "Failed to persist daily data file for template(s): %s",
+                            ", ".join(newly_rendered),
+                        )
+                        failed_templates.extend(newly_rendered.keys())
 
                 if not results:
                     raise StorageError("All templates failed to render")
@@ -749,6 +801,9 @@ async def _update_data_file(
     template_name: str,
     now: datetime | None = None,
     image_variants: list[ImageVariant] | None = None,
+    *,
+    batch_images: dict[str, str] | None = None,
+    batch_variants: dict[str, list[ImageVariant]] | None = None,
 ) -> dict[str, Any]:
     """将最新图片信息原子更新到每日数据文件。
 
@@ -793,8 +848,15 @@ async def _update_data_file(
             except StorageError:
                 pass
 
-        existing_images[template_name] = filename
-        existing_variants[template_name] = image_variants or []
+        if batch_images is not None:
+            existing_images.update(batch_images)
+        else:
+            existing_images[template_name] = filename
+        if batch_variants is not None:
+            for batch_tname, batch_vars in batch_variants.items():
+                existing_variants[batch_tname] = batch_vars or []
+        elif batch_images is None:
+            existing_variants[template_name] = image_variants or []
 
         data = build_daily_data_payload(
             date_str=business_date.isoformat(),

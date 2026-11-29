@@ -71,23 +71,23 @@ def _build_cache_headers(
         缓存头字典
     """
     today = today_business()
+    etag = _cache_etag(updated_at, identity)
+    last_modified = datetime.fromtimestamp(updated_at / 1000, tz=UTC).strftime(
+        "%a, %d %b %Y %H:%M:%S GMT"
+    )
 
     if target_date < today:
-        # 历史数据不再变化
+        # 历史数据不可变，同时附带验证器以支持条件请求与 CDN 校验
         return {
             "Cache-Control": "public, max-age=31536000, immutable",
-        }
-    else:
-        # 当天数据使用 ETag 和 Last-Modified
-        etag = _cache_etag(updated_at, identity)
-        last_modified = datetime.fromtimestamp(updated_at / 1000, tz=UTC).strftime(
-            "%a, %d %b %Y %H:%M:%S GMT"
-        )
-        return {
-            "Cache-Control": "public, max-age=300, must-revalidate",
             "ETag": etag,
             "Last-Modified": last_modified,
         }
+    return {
+        "Cache-Control": "public, max-age=300, must-revalidate",
+        "ETag": etag,
+        "Last-Modified": last_modified,
+    }
 
 
 def _build_simple_response(
@@ -745,7 +745,7 @@ async def get_moyuren(
         )
         cache_headers = _build_cache_headers(target_date, data.updated_at, identity)
         today = today_business()
-        if target_date == today and _check_not_modified(
+        if target_date <= today and _check_not_modified(
             request,
             data.updated_at,
             identity,
@@ -775,3 +775,33 @@ async def get_moyuren(
             content=error_response(code=e.code, message=e.message),
             status_code=get_http_status(e.code),
         )
+
+
+@router.head("/moyuren", include_in_schema=False)
+async def head_moyuren(
+    request: Request,
+    date: str | None = Query(None),
+    encode: str = Query("json"),
+    template: str | None = Query(None),
+    detail: bool = Query(False),
+    format: Annotated[ImageFormat | None, Query()] = None,
+    width: Annotated[int | None, Query(gt=0)] = None,
+) -> Response:
+    """处理 HEAD 请求：返回与 GET 一致的状态码和响应头，不发送响应体。"""
+    response = await get_moyuren(
+        request=request,
+        date=date,
+        encode=encode,
+        template=template,
+        detail=detail,
+        format=format,
+        width=width,
+    )
+    if isinstance(response, FileResponse):
+        return response
+    return Response(
+        status_code=response.status_code,
+        headers=dict(response.headers),
+        media_type=response.media_type,
+        background=response.background,
+    )

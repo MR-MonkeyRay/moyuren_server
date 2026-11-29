@@ -184,3 +184,41 @@ async def test_readyz_supports_head(tmp_path: Path) -> None:
 
     assert response.status_code == 200
     assert response.content == b""
+
+
+@pytest.mark.anyio
+async def test_probes_set_no_store_and_unhandled_exception_returns_json(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """探针端点应携带 no-store 头，未捕获异常应返回脱敏后的结构化 JSON 500。"""
+    cache_dir = tmp_path / "cache"
+    (cache_dir / "data").mkdir(parents=True)
+    app = _build_app(cache_dir)
+    app.add_api_route("/healthz", main_module.healthz, methods=["GET", "HEAD"])
+    app.add_exception_handler(Exception, main_module.unhandled_exception_handler)
+
+    async def boom_route() -> dict[str, str]:
+        raise RuntimeError("failed at https://user:secret@example.com/private?token=abc")
+
+    app.add_api_route("/boom", boom_route, methods=["GET"])
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app, raise_app_exceptions=False),
+        base_url="http://test",
+    ) as client:
+        health_resp = await client.get("/healthz")
+        assert health_resp.status_code == 200
+        assert health_resp.headers["cache-control"] == "no-store"
+
+        ready_resp = await client.get("/readyz")
+        assert ready_resp.status_code == 200
+        assert ready_resp.headers["cache-control"] == "no-store"
+
+        boom_resp = await client.get("/boom")
+        assert boom_resp.status_code == 500
+        assert boom_resp.headers["cache-control"] == "no-store"
+        assert boom_resp.json() == {
+            "error": {"code": "INTERNAL_9001", "message": "Internal server error"}
+        }
+        assert "secret" not in caplog.text
+        assert "token=abc" not in caplog.text

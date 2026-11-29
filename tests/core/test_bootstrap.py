@@ -230,12 +230,13 @@ def test_build_services_passes_http_client_to_all_network_services(
         "StockIndexService",
         "CachedGoldPriceService",
         "CachedDailyEnglishService",
+        "ImageRenderer",
     ):
         constructors[name] = MagicMock()
         monkeypatch.setattr(bootstrap_module, name, constructors[name])
     computer_constructor = MagicMock()
     monkeypatch.setattr(bootstrap_module, "DataComputer", computer_constructor)
-    for name in ("ImageRenderer", "CacheCleaner", "ImageGenerator", "build_dict_backend"):
+    for name in ("CacheCleaner", "ImageGenerator", "build_dict_backend"):
         monkeypatch.setattr(bootstrap_module, name, MagicMock())
 
     logger = logging.getLogger(__name__)

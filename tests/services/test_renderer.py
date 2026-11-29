@@ -1685,3 +1685,61 @@ class TestImageRenderer:
             if "Template preview completed with degraded stylesheet(s)" in rec.message
         ]
         assert len(warnings) == 1
+
+    @pytest.mark.asyncio
+    async def test_fetch_remote_resource_reuses_injected_http_client_without_closing(
+        self, tmp_path: Path
+    ) -> None:
+        """注入共享 http_client 时应直接复用连接池且不在单次请求后关闭客户端。"""
+        tpl_dir = tmp_path / "templates"
+        tpl_dir.mkdir()
+        tpl_file = tpl_dir / "test.html"
+        tpl_file.write_text("<html><body>ok</body></html>", encoding="utf-8")
+        t_cfg = TemplatesConfig(
+            items=[
+                TemplateItemConfig(
+                    name="test",
+                    path=str(tpl_file),
+                    viewport=ViewportConfig(width=800, height=600),
+                )
+            ]
+        )
+        shared_client = MagicMock(spec=httpx.AsyncClient)
+        shared_client.aclose = AsyncMock()
+        mock_response = MagicMock()
+        mock_response.headers = {"content-type": "font/woff2"}
+        mock_response.is_redirect = False
+        mock_response.raise_for_status = MagicMock()
+
+        async def chunks() -> AsyncIterator[bytes]:
+            yield b"woff2-payload"
+
+        mock_response.aiter_bytes = MagicMock(return_value=chunks())
+        stream_cm = MagicMock()
+        stream_cm.__aenter__ = AsyncMock(return_value=mock_response)
+        stream_cm.__aexit__ = AsyncMock(return_value=None)
+        shared_client.stream.return_value = stream_cm
+
+        renderer = ImageRenderer(
+            templates_config=t_cfg,
+            images_dir=str(tmp_path / "images"),
+            render_config=TemplateRenderConfig(),
+            logger=logging.getLogger("test"),
+            http_client=shared_client,
+        )
+        with patch("app.services.renderer.create_async_client") as mock_create:
+            content_type, body = await renderer._fetch_remote_resource_async(
+                "https://fonts.gstatic.cn/s/font.woff2", timeout=3.5
+            )
+
+        mock_create.assert_not_called()
+        shared_client.aclose.assert_not_awaited()
+        shared_client.stream.assert_called_once_with(
+            "GET",
+            "https://fonts.gstatic.cn/s/font.woff2",
+            headers=None,
+            timeout=httpx.Timeout(3.5),
+            follow_redirects=False,
+        )
+        assert content_type == "font/woff2"
+        assert body == b"woff2-payload"

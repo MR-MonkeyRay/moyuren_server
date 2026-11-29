@@ -508,6 +508,43 @@ class TestMoyurenAPI:
         assert response.json()["error"]["code"] == "STORAGE_4003"
 
 
+    def test_head_moyuren_and_historical_etag_304(
+        self, app: FastAPI, client: TestClient, mock_today: MagicMock, tmp_path: Path
+    ) -> None:
+        """测试 HEAD 请求不返回响应体但保留完整缓存头，且历史日期支持 ETag 与 304。"""
+        get_json = client.get("/api/v1/moyuren")
+        head_json = client.head("/api/v1/moyuren")
+        assert head_json.status_code == 200
+        assert head_json.content == b""
+        assert head_json.headers["ETag"] == get_json.headers["ETag"]
+        assert head_json.headers["Cache-Control"] == get_json.headers["Cache-Control"]
+
+        head_304 = client.head(
+            "/api/v1/moyuren", headers={"If-None-Match": head_json.headers["ETag"]}
+        )
+        assert head_304.status_code == 304
+        assert head_304.content == b""
+
+        head_img = client.head("/api/v1/moyuren?encode=image")
+        assert head_img.status_code == 200
+        assert head_img.content == b""
+        assert head_img.headers["content-type"] == "image/jpeg"
+
+        # 模拟次日访问昨日（历史日期）数据，应返回 immutable + ETag 并支持 304
+        mock_today.return_value = date(2026, 2, 11)
+        hist_resp = client.get("/api/v1/moyuren?date=2026-02-10")
+        assert hist_resp.status_code == 200
+        assert "immutable" in hist_resp.headers["Cache-Control"]
+        assert "ETag" in hist_resp.headers
+        assert "Last-Modified" in hist_resp.headers
+
+        hist_304 = client.get(
+            "/api/v1/moyuren?date=2026-02-10",
+            headers={"If-None-Match": hist_resp.headers["ETag"]},
+        )
+        assert hist_304.status_code == 304
+
+
 class TestConditionalRequests:
     """仅测试请求头，不使用客户端或应用生命周期。"""
 

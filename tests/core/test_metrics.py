@@ -54,3 +54,45 @@ def test_registry_is_dedicated() -> None:
     """应用指标不污染默认的采集器注册表。"""
     assert registry is not REGISTRY
     assert REGISTRY.get_sample_value("moyuren_build_info", {"version": __version__}) is None
+
+
+@pytest.mark.asyncio
+async def test_metrics_optional_bearer_auth_and_no_store_headers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """配置 auth_token 时 /metrics 应强制 Bearer 鉴权，并携带 Cache-Control: no-store。"""
+    monkeypatch.setenv("MOYUREN_METRICS_AUTH_TOKEN", "metrics-secret-token")
+    config_path = Path(__file__).resolve().parents[2] / "config.yaml"
+    assert load_config(str(config_path)).metrics.auth_token == "metrics-secret-token"
+
+    app = FastAPI()
+    app.include_router(metrics_router)
+    app.state.config = SimpleNamespace(
+        metrics=MetricsConfig(enabled=True, auth_token="metrics-secret-token")
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        unauth = await client.get("/metrics")
+        assert unauth.status_code == 401
+        assert unauth.headers["cache-control"] == "no-store"
+        assert unauth.headers["www-authenticate"] == "Bearer"
+        assert unauth.json()["error"]["code"] == "AUTH_6001"
+
+        wrong = await client.get(
+            "/metrics", headers={"Authorization": "Bearer wrong-token"}
+        )
+        assert wrong.status_code == 401
+
+        ok = await client.get(
+            "/metrics", headers={"Authorization": "Bearer metrics-secret-token"}
+        )
+        assert ok.status_code == 200
+        assert ok.headers["cache-control"] == "no-store"
+        assert ok.headers["content-type"] == CONTENT_TYPE_LATEST
+
+        head_ok = await client.head(
+            "/metrics", headers={"Authorization": "Bearer metrics-secret-token"}
+        )
+        assert head_ok.status_code == 200
+        assert head_ok.content == b""

@@ -48,6 +48,9 @@ class ErrorCode(StrEnum):
     # Ops 运维错误（8000-8099）
     OPS_CACHE_CLEAN_FAILED = "OPS_8001"
 
+    # 系统内部错误（9000-9099）
+    INTERNAL_ERROR = "INTERNAL_9001"
+
 
 class AppError(Exception):
     """应用基础异常。"""
@@ -203,6 +206,7 @@ ERROR_HTTP_STATUS: dict[ErrorCode, int] = {
     ErrorCode.GENERATION_FAILED: 500,
     ErrorCode.GENERATION_BUSY: 503,
     ErrorCode.OPS_CACHE_CLEAN_FAILED: 500,
+    ErrorCode.INTERNAL_ERROR: 500,
 }
 
 

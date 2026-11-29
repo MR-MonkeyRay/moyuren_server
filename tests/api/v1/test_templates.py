@@ -72,6 +72,7 @@ class TestTemplatesAPI:
         assert data["data"][0]["description"] == "杂志风格版"
         assert data["data"][0]["image"] is None  # 尚无数据文件
         assert data["data"][0]["show_daily_english"] is False
+        assert data["data"][0]["show_news"] is True
 
     @pytest.mark.anyio
     async def test_get_templates_with_image(self, templates_app: FastAPI, tmp_path: Path) -> None:

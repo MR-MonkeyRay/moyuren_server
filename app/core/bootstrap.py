@@ -161,6 +161,7 @@ def build_services(
         render_config=config.templates.config,
         logger=logger,
         proxy_url=config.network.proxy_url,
+        http_client=http_client,
     )
     cache_cleaner = CacheCleaner(
         cache_dir=str(cache_dir),

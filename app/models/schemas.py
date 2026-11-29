@@ -38,6 +38,7 @@ class TemplateListItemResponse(BaseModel):
     description: str | None = None
     image: str | None = None
     show_daily_english: bool = True
+    show_news: bool = True
 
 
 def _validate_image_filename(filename: str) -> str:
