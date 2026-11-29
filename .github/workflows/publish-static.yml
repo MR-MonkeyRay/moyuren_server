@@ -33,7 +33,6 @@ jobs:
           echo "  PAGES_REPO:      ${PAGES_REPO}"
           echo "  PAGES_BRANCH:    ${PAGES_BRANCH}"
           echo "  STATIC_BASE_URL: ${STATIC_BASE_URL}"
-          echo "  KEEP_DAYS:       ${KEEP_DAYS}"
           echo "::endgroup::"
 
           # KEEP_DAYS 必须为正整数
@@ -81,6 +80,8 @@ jobs:
           fi
           mkdir -p output && chmod 0755 output
           docker run --rm \
+            --init \
+            --shm-size=256m \
             --user "$(id -u):$(id -g)" \
             -e MOYUREN_PATHS_CACHE_DIR=/tmp/cache \
             -e MOYUREN_LOGGING_FILE= \

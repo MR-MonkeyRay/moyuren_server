@@ -24,23 +24,24 @@ FROM python:3.12-slim
 ARG UID=1000
 ARG GID=1000
 
-# Python 运行时优化
+# Python 运行时优化（容器默认仅输出日志到 stdout，避免写满可写层及非默认 UID 权限异常）
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PIP_NO_CACHE_DIR=1 \
     PATH="/opt/venv/bin:$PATH" \
     PLAYWRIGHT_BROWSERS_PATH=/app/.playwright \
+    MOYUREN_LOGGING_FILE="" \
     TZ=Asia/Shanghai
 
-# 创建用户 + 安装运行时依赖（合并为单层）
+# 创建用户 + 安装运行时依赖（合并为单层，引入 tini 回收 Chromium 僵尸子进程）
 # hadolint ignore=DL3008
 RUN set -eux; \
     (getent group ${GID} || groupadd -g ${GID} appuser); \
     useradd -l -u ${UID} -g ${GID} -m appuser; \
     apt-get update; \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        wget \
+        tini \
         ca-certificates \
         gosu \
         procps \
@@ -74,9 +75,9 @@ RUN mkdir -p /app/cache/data /app/cache/images /app/cache/holidays /app/cache/da
 # 暴露端口
 EXPOSE 8000
 
-# 健康检查
+# 健康检查（绕过环境代理，统一按 MOYUREN_SERVER_PORT -> SERVER_PORT -> 8000 解析端口）
 HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
-    CMD wget --spider -q http://127.0.0.1:${MOYUREN_SERVER_PORT:-${SERVER_PORT:-8000}}/healthz || exit 1
+    CMD python -c "import os,urllib.request; p=os.getenv('MOYUREN_SERVER_PORT') or os.getenv('SERVER_PORT') or '8000'; opener=urllib.request.build_opener(urllib.request.ProxyHandler({})); opener.open(f'http://127.0.0.1:{p}/healthz', timeout=5)" || exit 1
 
-# 启动命令
-ENTRYPOINT ["bash", "/app/docker-entrypoint.sh"]
+# 使用 tini 作为 PID 1 初始化进程引导启动脚本
+ENTRYPOINT ["/usr/bin/tini", "--", "/app/docker-entrypoint.sh"]
