@@ -3,6 +3,7 @@
 提供基于日期的缓存机制，支持自动过期和降级策略。
 """
 
+import asyncio
 import contextlib
 import json
 import logging
@@ -15,6 +16,8 @@ from datetime import date
 from pathlib import Path
 from typing import Generic, TypeVar
 
+from app.core.metrics import FetchOutcome, record_source_fetch
+from app.core.fileutil import set_output_permissions
 from app.services.calendar import today_business
 
 T = TypeVar("T")
@@ -58,9 +61,17 @@ class DailyCache(ABC, Generic[T]):
         self.cache_dir = cache_dir
         self.logger = logger
         self._date_provider = date_provider
+        self._active_target_date: date | None = None
+        self._get_lock = asyncio.Lock()
+        self.last_outcome: FetchOutcome | None = None
 
         # 确保缓存目录存在
         self.cache_dir.mkdir(parents=True, exist_ok=True)
+
+    def _record_outcome(self, outcome: FetchOutcome) -> None:
+        """记录本次获取结果并更新指标。"""
+        self.last_outcome = outcome
+        record_source_fetch(self.namespace, outcome)
 
     def _get_cache_file(self) -> Path:
         """获取缓存文件路径。
@@ -70,16 +81,22 @@ class DailyCache(ABC, Generic[T]):
         """
         return self.cache_dir / f"{self.namespace}.json"
 
+    def current_target_date(self) -> date:
+        """返回当前生效的业务日期快照；未显式传入时回退至 date_provider 或 today_business。"""
+        if self._active_target_date is not None:
+            return self._active_target_date
+        provider = self._date_provider or today_business
+        return provider()
+
     def cache_key(self) -> str:
         """获取缓存键（子类可覆盖）。
 
-        默认使用 date_provider 提供的日期作为缓存边界。
+        默认使用当前生效业务日期作为缓存边界。
 
         Returns:
             缓存键字符串（默认：YYYY-MM-DD）
         """
-        provider = self._date_provider or today_business
-        return provider().isoformat()
+        return self.current_target_date().isoformat()
 
     def is_cache_valid(self) -> bool:
         """检查缓存是否有效（未过期）。
@@ -176,8 +193,11 @@ class DailyCache(ABC, Generic[T]):
             ) as tmp_file:
                 tmp_path = tmp_file.name
                 json.dump(cache_data, tmp_file, ensure_ascii=False, indent=2)
+                tmp_file.flush()
+                os.fsync(tmp_file.fileno())
 
             # 原子性地替换目标文件
+            set_output_permissions(tmp_path)
             os.replace(tmp_path, cache_file)
 
             self.logger.info(
@@ -207,7 +227,9 @@ class DailyCache(ABC, Generic[T]):
         """
         pass
 
-    async def get(self, force_refresh: bool = False) -> T | None:
+    async def get(
+        self, force_refresh: bool = False, *, target_date: date | None = None
+    ) -> T | None:
         """获取数据（主入口方法）。
 
         逻辑:
@@ -219,18 +241,29 @@ class DailyCache(ABC, Generic[T]):
 
         Args:
             force_refresh: 是否强制刷新缓存
+            target_date: 可选的单次业务日期快照，避免跨午夜前后日期不一致
 
         Returns:
             数据，如果获取失败返回 None
         """
-        # 1. 检查缓存
-        if not force_refresh and self.is_cache_valid():
-            cached_data = self.load_cache()
+        async with self._get_lock:
+            self._active_target_date = target_date
+            try:
+                return await self._get_locked(force_refresh)
+            finally:
+                self._active_target_date = None
+
+    async def _get_locked(self, force_refresh: bool) -> T | None:
+        """在已持有 _get_lock 且绑定业务日期快照的前提下执行缓存读取与刷新。"""
+        # 1. 检查缓存（等待锁的调用方会重新检查）
+        if not force_refresh and await asyncio.to_thread(self.is_cache_valid):
+            cached_data = await asyncio.to_thread(self.load_cache)
             if cached_data is not None:
                 self.logger.debug(
                     "Using valid cache for %s",
                     self.namespace,
                 )
+                self._record_outcome("cache")
                 return cached_data
 
         # 2. 获取新鲜数据
@@ -250,7 +283,8 @@ class DailyCache(ABC, Generic[T]):
 
         # 3. 保存并返回新数据
         if fresh_data is not None:
-            self.save_cache(fresh_data)
+            await asyncio.to_thread(self.save_cache, fresh_data)
+            self._record_outcome("fresh")
             return fresh_data
 
         # 4. 降级策略：返回过期缓存
@@ -258,12 +292,13 @@ class DailyCache(ABC, Generic[T]):
             "Failed to fetch fresh data for %s, trying stale cache",
             self.namespace,
         )
-        stale_data = self.load_cache()
+        stale_data = await asyncio.to_thread(self.load_cache)
         if stale_data is not None:
             self.logger.info(
                 "Using stale cache for %s as fallback",
                 self.namespace,
             )
+            self._record_outcome("stale")
             return stale_data
 
         # 5. 都失败
@@ -271,4 +306,5 @@ class DailyCache(ABC, Generic[T]):
             "No data available for %s (fresh fetch failed and no cache)",
             self.namespace,
         )
+        self._record_outcome("failed")
         return None

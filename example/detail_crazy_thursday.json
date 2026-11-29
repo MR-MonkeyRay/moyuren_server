@@ -3,6 +3,18 @@
   "updated": "2026/02/05 07:00:00",
   "updated_at": 1770246000000,
   "image": "https://api.monkeyray.net/static/moyuren_20260205_070000.jpg",
+  "variants": [
+    {
+      "image": "https://api.monkeyray.net/static/moyuren_20260205_070000.jpg",
+      "format": "jpeg",
+      "width": 2382
+    },
+    {
+      "image": "https://api.monkeyray.net/static/moyuren_20260205_070000.webp",
+      "format": "webp",
+      "width": 2382
+    }
+  ],
   "weekday": "星期四",
   "lunar_date": "腊月十八",
   "fun_content": {
@@ -31,6 +43,7 @@
     "days_left": 1,
     "is_weekend": false
   },
+  "payday": null,
   "solar_term": {
     "name": "雨水",
     "name_en": "Rain Water",
@@ -39,8 +52,17 @@
     "is_today": false
   },
   "guide": {
-    "yi": ["摸鱼", "吃鸡", "休息", "购物"],
-    "ji": ["加班", "节食", "焦虑"]
+    "yi": [
+      "摸鱼",
+      "吃鸡",
+      "休息",
+      "购物"
+    ],
+    "ji": [
+      "加班",
+      "节食",
+      "焦虑"
+    ]
   },
   "news_list": [
     "春节前最后一个工作周，各地企业陆续放假",
@@ -49,7 +71,7 @@
   ],
   "news_meta": {
     "date": "2026-02-05",
-    "updated": "2026/02/05 06:30 UTC+08",
+    "updated": "2026-02-05T06:30:00+08:00",
     "updated_at": 1770244200000
   },
   "holidays": [
@@ -91,9 +113,32 @@
         "is_trading_day": true
       }
     ],
-    "updated": "2026-02-05 10:30",
+    "updated": "2026/02/05 10:30:00",
     "updated_at": 1770258600000,
-    "trading_day": { "A": true, "HK": true, "US": true },
+    "trading_day": {
+      "A": true,
+      "HK": true,
+      "US": true
+    },
     "is_stale": false
-  }
+  },
+  "gold_price": {
+    "today_price": "786.50",
+    "sell_price": "780.20",
+    "unit": "元/克"
+  },
+  "daily_english": {
+    "word": "resilient",
+    "phonetic": "/rɪˈzɪliənt/",
+    "translation": "有弹性的；能迅速恢复的",
+    "definition": "able to recover quickly after something unpleasant",
+    "collins": 3,
+    "oxford": true,
+    "tag": [
+      "cet6",
+      "ielts"
+    ]
+  },
+  "is_stale": false,
+  "source_date": "2026-02-05"
 }

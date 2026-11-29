@@ -1,35 +1,75 @@
-"""Configuration management module."""
+"""应用主配置管理与子模块统一导出入口。"""
 
-import re
 import logging
+import re
+import threading
+import time
 from pathlib import Path
-from typing import Annotated, Any, Literal, TypeVar
+from typing import Any, Literal, TypeVar, cast
 
 import yaml
 from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    PrivateAttr,
     ValidationError,
     ValidationInfo,
     field_validator,
     model_validator,
 )
+from pydantic.fields import FieldInfo
 from pydantic_settings import (
     BaseSettings,
+    EnvSettingsSource,
     PydanticBaseSettingsSource,
     SettingsConfigDict,
 )
 
-# Pattern for valid template names: alphanumeric, underscore, hyphen only
-_TEMPLATE_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
-_FUN_CONTENT_ENDPOINT_NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_]*$")
+from app.core.config_notify import (
+    FeedConfig,
+    MetricsConfig,
+    NotifyConfig,
+    NotifyTrigger,
+    WebhookConfig,
+    _default_notify_triggers,
+)
+from app.core.config_sources import (
+    CrazyThursdaySource,
+    DailyEnglishSource,
+    DataSource,
+    DataSourceBase,
+    FunContentEndpoint,
+    FunContentSource,
+    GoldPriceSource,
+    HolidaySource,
+    InstancesConfig,
+    NetworkConfig,
+    NewsSource,
+    SQLiteBackendConfig,
+    StockIndexItem,
+    StockIndexSource,
+    _normalize_hostname,
+)
+from app.core.config_templates import (
+    SOLAR_TERM_SEASONS,
+    PaydayConfig,
+    TemplateItemConfig,
+    TemplateRenderConfig,
+    TemplatesConfig,
+    TextLimitsConfig,
+    ThemesConfig,
+    ViewportConfig,
+)
+
 _DAILY_TIME_PATTERN = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
 _UTC_OFFSET_PATTERN = re.compile(r"^UTC([+-])(\d{1,2})(?::(\d{2}))?$", re.IGNORECASE)
 
+T = TypeVar("T", bound=DataSourceBase)
+
 
 class ServerConfig(BaseModel):
-    """Server configuration."""
+    """服务器配置。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -39,7 +79,7 @@ class ServerConfig(BaseModel):
 
 
 class PathsConfig(BaseModel):
-    """Path configuration."""
+    """路径配置。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -47,7 +87,7 @@ class PathsConfig(BaseModel):
 
 
 class SchedulerConfig(BaseModel):
-    """Scheduler configuration."""
+    """调度器配置。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -113,11 +153,12 @@ class SchedulerConfig(BaseModel):
 
 
 class CacheConfig(BaseModel):
-    """Output cache configuration."""
+    """输出缓存配置。"""
 
     model_config = ConfigDict(extra="forbid")
 
     retain_days: int = 30
+    max_images_per_template_per_day: int = 3
 
     @field_validator("retain_days")
     @classmethod
@@ -137,799 +178,43 @@ class CacheConfig(BaseModel):
             raise ValueError("retain_days must be positive")
         return value
 
-
-class OpsConfig(BaseModel):
-    """Operations configuration."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    api_key: str = ""
-
-
-# ---------------------------------------------------------------------------
-# Data Sources — Discriminated Union
-# ---------------------------------------------------------------------------
-
-
-class NetworkConfig(BaseModel):
-    """Global network configuration."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    ghproxy_urls: list[str] = Field(default_factory=list)
-    proxy_url: str | None = None
-
-    @field_validator("ghproxy_urls")
+    @field_validator("max_images_per_template_per_day")
     @classmethod
-    def validate_ghproxy_urls(cls, value: list[str]) -> list[str]:
-        """过滤并返回合法的 GitHub 代理地址.
+    def validate_max_images_per_template_per_day(cls, value: int) -> int:
+        """校验每个模板每天保留的最大图片数.
 
         Args:
-            value: 配置中的代理 URL 列表.
+            value: 每个模板每天保留的最大图片数.
 
         Returns:
-            仅包含 http 或 https 且不带 query/fragment 的 URL 列表.
-
-        Side Effects:
-            对被跳过的非法 URL 写入 warning 日志.
-        """
-        from app.core.network import redact_url
-
-        valid_urls: list[str] = []
-        for url in value:
-            if not url.startswith(("http://", "https://")):
-                logging.getLogger(__name__).warning(
-                    f"Invalid ghproxy_url '{redact_url(url)}': must start with http:// or https://, skipping"
-                )
-                continue
-            if "?" in url or "#" in url:
-                logging.getLogger(__name__).warning(
-                    f"Invalid ghproxy_url '{redact_url(url)}': query/fragment not allowed, skipping"
-                )
-                continue
-            valid_urls.append(url)
-        return valid_urls
-
-    @field_validator("proxy_url")
-    @classmethod
-    def validate_proxy_url(cls, value: str | None) -> str | None:
-        """Validate optional outbound proxy URL."""
-        from app.core.network import normalize_proxy_url
-
-        return normalize_proxy_url(value)
-
-
-class InstancesConfig(BaseModel):
-    """60s 公共实例的全局配置.
-
-    60s 主域名（60s.viki.moe）对数据中心/海外出口 IP 会返回 Cloudflare 403，
-    新闻、趣味内容、疯狂星期四、金价等数据源在主源不可用时切换到公共实例。
-    实例清单对所有 60s 数据源共享，因此在此统一配置。
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    list_url: str | None = None
-    urls: list[str] | None = None
-
-    @field_validator("urls")
-    @classmethod
-    def validate_urls(cls, value: list[str] | None) -> list[str] | None:
-        """归一化实例基地址列表.
-
-        Args:
-            value: 实例基地址列表，例如 ``["https://60s.crystelf.top"]``.
-
-        Returns:
-            去掉末尾斜杠与空项后的列表；未配置时返回 None.
-        """
-        if value is None:
-            return None
-        normalized = [item.strip().rstrip("/") for item in value if item.strip()]
-        return normalized or None
-
-
-class DataSourceBase(BaseModel):
-    """Base model for all data sources."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    type: str
-    timeout_sec: int = 10
-    enabled: bool = True
-
-    @field_validator("timeout_sec")
-    @classmethod
-    def validate_timeout(cls, value: int) -> int:
-        """校验数据源请求超时时间.
-
-        Args:
-            value: 超时时间秒数.
-
-        Returns:
-            通过校验的超时时间.
+            通过校验的最大图片数.
 
         Raises:
-            ValueError: 超时时间小于等于 0 时抛出.
-        """
-        if value <= 0:
-            raise ValueError("timeout_sec must be positive")
-        return value
-
-
-class NewsSource(DataSourceBase):
-    """News data source configuration."""
-
-    type: Literal["news"] = "news"
-    url: str
-    params: dict[str, Any] | None = None
-
-    @field_validator("url")
-    @classmethod
-    def validate_url(cls, value: str) -> str:
-        """校验新闻数据源 URL 非空.
-
-        Args:
-            value: 新闻数据源 URL.
-
-        Returns:
-            原始 URL 字符串.
-
-        Raises:
-            ValueError: URL 为空时抛出.
-        """
-        if not value:
-            raise ValueError("url cannot be empty")
-        return value
-
-
-class FunContentEndpoint(BaseModel):
-    """Fun content API endpoint configuration."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    name: str
-    url: str
-    data_path: str
-    display_title: str
-
-    @field_validator("name")
-    @classmethod
-    def validate_name(cls, value: str) -> str:
-        """校验趣味内容端点名称.
-
-        Args:
-            value: 端点名称.
-
-        Returns:
-            通过校验的端点名称.
-
-        Raises:
-            ValueError: 名称不符合小写字母开头的标识符格式时抛出.
-        """
-        if not _FUN_CONTENT_ENDPOINT_NAME_PATTERN.match(value):
-            raise ValueError("name must match pattern ^[a-z][a-z0-9_]*$")
-        return value
-
-    @field_validator("url", "data_path", "display_title")
-    @classmethod
-    def validate_non_empty(cls, value: str) -> str:
-        """校验趣味内容端点字符串字段非空.
-
-        Args:
-            value: URL, 数据路径或展示标题.
-
-        Returns:
-            原始字符串值.
-
-        Raises:
-            ValueError: 字符串为空时抛出.
-        """
-        if not value:
-            raise ValueError("cannot be empty")
-        return value
-
-
-class FunContentSource(DataSourceBase):
-    """Fun content data source configuration."""
-
-    type: Literal["fun_content"] = "fun_content"
-    endpoints: list[FunContentEndpoint]
-
-    @field_validator("endpoints")
-    @classmethod
-    def validate_endpoints(
-        cls, value: list[FunContentEndpoint]
-    ) -> list[FunContentEndpoint]:
-        """校验趣味内容端点列表非空.
-
-        Args:
-            value: 趣味内容端点配置列表.
-
-        Returns:
-            原始端点配置列表.
-
-        Raises:
-            ValueError: 列表为空时抛出.
-        """
-        if not value:
-            raise ValueError("endpoints cannot be empty")
-        return value
-
-
-class CrazyThursdaySource(DataSourceBase):
-    """KFC crazy Thursday data source configuration."""
-
-    type: Literal["crazy_thursday"] = "crazy_thursday"
-    url: str
-
-    @field_validator("url")
-    @classmethod
-    def validate_url(cls, value: str) -> str:
-        """校验疯狂星期四数据源 URL 非空.
-
-        Args:
-            value: 疯狂星期四数据源 URL.
-
-        Returns:
-            原始 URL 字符串.
-
-        Raises:
-            ValueError: URL 为空时抛出.
-        """
-        if not value:
-            raise ValueError("url cannot be empty")
-        return value
-
-
-class HolidaySource(DataSourceBase):
-    """Holiday data source configuration."""
-
-    type: Literal["holiday"] = "holiday"
-
-    @model_validator(mode="before")
-    @classmethod
-    def migrate_mirror_urls(cls, data: Any) -> Any:
-        """兼容并移除已废弃的节假日镜像配置.
-
-        Args:
-            data: Pydantic 传入的原始配置数据.
-
-        Returns:
-            移除 mirror_urls 后的原始配置数据, 或非 dict 数据原样返回.
-
-        Side Effects:
-            检测到 mirror_urls 时写入弃用 warning 日志并从数据中移除该字段.
-        """
-        if isinstance(data, dict) and "mirror_urls" in data:
-            logging.getLogger(__name__).warning(
-                "HolidaySource.mirror_urls is deprecated. "
-                "Use top-level network.ghproxy_urls instead."
-            )
-            data.pop("mirror_urls")
-        return data
-
-
-class SQLiteBackendConfig(BaseModel):
-    """SQLite dictionary backend configuration."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    type: Literal["sqlite"] = "sqlite"
-    db_path: str = "cache/ecdict/stardict.db"
-    download_url: str = "https://github.com/skywind3000/ECDICT/releases/download/1.0.28/ecdict-sqlite-28.zip"
-    checksum_sha256: str = ""
-
-
-DictBackendConfig = Annotated[
-    SQLiteBackendConfig,  # Future: | CsvBackendConfig | PostgresBackendConfig
-    Field(discriminator="type"),
-]
-
-
-class DailyEnglishSource(DataSourceBase):
-    """Daily English word data source configuration."""
-
-    type: Literal["daily_english"] = "daily_english"
-    enabled: bool = True
-    word_api_url: str = "https://random-word-api.herokuapp.com/word"
-    difficulty_range: list[int] = Field(default_factory=lambda: [3, 5])
-    max_retries: int = 10
-    api_failure_threshold: int = 3
-    backend: DictBackendConfig = Field(default_factory=SQLiteBackendConfig)
-
-    @field_validator("difficulty_range")
-    @classmethod
-    def validate_difficulty_range(cls, value: list[int]) -> list[int]:
-        """校验每日英文单词难度范围.
-
-        Args:
-            value: 包含最小和最大难度的整数列表.
-
-        Returns:
-            原始难度范围列表.
-
-        Raises:
-            ValueError: 列表长度不是 2 或范围不满足 1 <= min <= max <= 5 时抛出.
-        """
-        if len(value) != 2:
-            raise ValueError("difficulty_range must have exactly 2 elements")
-        if not (1 <= value[0] <= value[1] <= 5):
-            raise ValueError("difficulty_range must satisfy 1 <= min <= max <= 5")
-        return value
-
-    @field_validator("word_api_url")
-    @classmethod
-    def validate_word_api_url(cls, value: str) -> str:
-        """校验随机单词 API 地址.
-
-        Args:
-            value: 单词 API URL.
-
-        Returns:
-            原始 URL 字符串.
-
-        Raises:
-            ValueError: URL 不以 http:// 或 https:// 开头时抛出.
-        """
-        if not value.startswith(("http://", "https://")):
-            raise ValueError("word_api_url must start with http:// or https://")
-        return value
-
-    @field_validator("max_retries")
-    @classmethod
-    def validate_max_retries(cls, value: int) -> int:
-        """校验单词获取最大重试次数.
-
-        Args:
-            value: 最大重试次数.
-
-        Returns:
-            通过校验的重试次数.
-
-        Raises:
-            ValueError: 重试次数小于等于 0 时抛出.
-        """
-        if value <= 0:
-            raise ValueError("max_retries must be positive")
-        return value
-
-    @field_validator("api_failure_threshold")
-    @classmethod
-    def validate_api_failure_threshold(cls, value: int) -> int:
-        """校验 API 失败阈值.
-
-        Args:
-            value: 连续失败阈值.
-
-        Returns:
-            通过校验的失败阈值.
-
-        Raises:
-            ValueError: 阈值小于 1 时抛出.
+            ValueError: 最大图片数小于 1 时抛出.
         """
         if value < 1:
-            raise ValueError("api_failure_threshold must be >= 1")
+            raise ValueError("max_images_per_template_per_day must be at least 1")
         return value
 
 
-class StockIndexSource(DataSourceBase):
-    """Stock index data source configuration."""
+class OpsConfig(BaseModel):
+    """运维配置。"""
 
-    type: Literal["stock_index"] = "stock_index"
-    quote_url: str
-    secids: list[str]
-    market_timezones: dict[str, str]
-    cache_ttl_sec: int = 60
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
-    @field_validator("quote_url")
-    @classmethod
-    def validate_quote_url(cls, value: str) -> str:
-        """校验股票指数行情 URL 非空.
-
-        Args:
-            value: 行情接口 URL.
-
-        Returns:
-            原始 URL 字符串.
-
-        Raises:
-            ValueError: URL 为空时抛出.
-        """
-        if not value:
-            raise ValueError("quote_url cannot be empty")
-        return value
-
-    @field_validator("secids")
-    @classmethod
-    def validate_secids(cls, value: list[str]) -> list[str]:
-        """校验股票指数 secid 列表非空.
-
-        Args:
-            value: 股票指数 secid 列表.
-
-        Returns:
-            原始 secid 列表.
-
-        Raises:
-            ValueError: 列表为空时抛出.
-        """
-        if not value:
-            raise ValueError("secids cannot be empty")
-        return value
-
-    @field_validator("market_timezones")
-    @classmethod
-    def validate_market_timezones(cls, value: dict[str, str]) -> dict[str, str]:
-        """校验市场时区映射非空.
-
-        Args:
-            value: 市场代码到时区名称的映射.
-
-        Returns:
-            原始市场时区映射.
-
-        Raises:
-            ValueError: 映射为空时抛出.
-        """
-        if not value:
-            raise ValueError("market_timezones cannot be empty")
-        return value
-
-    @field_validator("cache_ttl_sec")
-    @classmethod
-    def validate_cache_ttl(cls, value: int) -> int:
-        """校验股票指数缓存 TTL.
-
-        Args:
-            value: 缓存有效期秒数.
-
-        Returns:
-            通过校验的 TTL 秒数.
-
-        Raises:
-            ValueError: TTL 小于等于 0 时抛出.
-        """
-        if value <= 0:
-            raise ValueError("cache_ttl_sec must be positive")
-        return value
-
-
-class GoldPriceSource(DataSourceBase):
-    """Gold price data source configuration."""
-
-    type: Literal["gold_price"] = "gold_price"
-    url: str
-
-    @field_validator("url")
-    @classmethod
-    def validate_url(cls, value: str) -> str:
-        """校验金价数据源 URL.
-
-        Args:
-            value: 金价数据源 URL.
-
-        Returns:
-            原始 URL 字符串.
-
-        Raises:
-            ValueError: URL 为空或不以 http:// 或 https:// 开头时抛出.
-        """
-        if not value:
-            raise ValueError("url cannot be empty")
-        if not value.startswith(("http://", "https://")):
-            raise ValueError("url must start with http:// or https://")
-        return value
-
-
-DataSource = Annotated[
-    NewsSource
-    | FunContentSource
-    | CrazyThursdaySource
-    | HolidaySource
-    | StockIndexSource
-    | GoldPriceSource
-    | DailyEnglishSource,
-    Field(discriminator="type"),
-]
-
-
-# ---------------------------------------------------------------------------
-# Templates
-# ---------------------------------------------------------------------------
-
-
-class ViewportConfig(BaseModel):
-    """Viewport configuration for template rendering."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    width: int = 794
-    height: int = 1123
-
-    @field_validator("width", "height")
-    @classmethod
-    def validate_positive(cls, value: int) -> int:
-        """校验视口尺寸为正数.
-
-        Args:
-            value: 视口宽度或高度.
-
-        Returns:
-            通过校验的尺寸值.
-
-        Raises:
-            ValueError: 尺寸小于等于 0 时抛出.
-        """
-        if value <= 0:
-            raise ValueError("must be positive")
-        return value
-
-
-class TemplateRenderConfig(BaseModel):
-    """Global template render configuration."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    device_scale_factor: int = 3
-    jpeg_quality: int = 100
-    use_china_cdn: bool = True
-    remote_resource_cache_enabled: bool = True
-    remote_resource_cache_ttl_sec: int = 7 * 24 * 60 * 60
-    remote_resource_timeout_sec: float = 5.0
-    page_load_timeout_sec: float = 10.0
-    font_ready_timeout_sec: float = 2.0
-    remote_resource_max_size_kb: int = 5120
-
-    @field_validator("device_scale_factor")
-    @classmethod
-    def validate_scale_positive(cls, value: int) -> int:
-        """校验渲染设备缩放因子为正数.
-
-        Args:
-            value: 设备缩放因子.
-
-        Returns:
-            通过校验的缩放因子.
-
-        Raises:
-            ValueError: 缩放因子小于等于 0 时抛出.
-        """
-        if value <= 0:
-            raise ValueError("must be positive")
-        return value
-
-    @field_validator("jpeg_quality")
-    @classmethod
-    def validate_jpeg_quality(cls, value: int) -> int:
-        """校验全局 JPEG 质量.
-
-        Args:
-            value: JPEG 质量值.
-
-        Returns:
-            通过校验的 JPEG 质量值.
-
-        Raises:
-            ValueError: 质量值不在 1 到 100 范围内时抛出.
-        """
-        if value <= 0 or value > 100:
-            raise ValueError("jpeg_quality must be between 1 and 100")
-        return value
-
-    @field_validator("remote_resource_cache_ttl_sec")
-    @classmethod
-    def validate_remote_resource_cache_ttl(cls, value: int) -> int:
-        """校验远程资源缓存 TTL.
-
-        Args:
-            value: 远程资源缓存有效期秒数.
-
-        Returns:
-            通过校验的 TTL 秒数.
-
-        Raises:
-            ValueError: TTL 小于等于 0 或超过一年时抛出.
-        """
-        if value <= 0:
-            raise ValueError("remote_resource_cache_ttl_sec must be positive")
-        if value > 365 * 24 * 60 * 60:
-            raise ValueError(
-                "remote_resource_cache_ttl_sec must not exceed 1 year (31536000 seconds)"
-            )
-        return value
-
-    @field_validator("remote_resource_timeout_sec")
-    @classmethod
-    def validate_remote_resource_timeout(cls, value: float) -> float:
-        """校验远程资源请求超时时间.
-
-        Args:
-            value: 超时时间秒数.
-
-        Returns:
-            通过校验的超时时间.
-
-        Raises:
-            ValueError: 超时时间小于等于 0 或超过 60 秒时抛出.
-        """
-        if value <= 0:
-            raise ValueError("remote_resource_timeout_sec must be positive")
-        if value > 60.0:
-            raise ValueError("remote_resource_timeout_sec must not exceed 60.0 seconds")
-        return value
-
-    @field_validator("page_load_timeout_sec", "font_ready_timeout_sec")
-    @classmethod
-    def validate_render_timeout(cls, value: float, info: ValidationInfo) -> float:
-        """校验浏览器渲染等待超时时间."""
-        field_name = info.field_name
-        if value <= 0:
-            raise ValueError(f"{field_name} must be positive")
-        if value > 60.0:
-            raise ValueError(f"{field_name} must not exceed 60.0 seconds")
-        return value
-
-    @field_validator("remote_resource_max_size_kb")
-    @classmethod
-    def validate_remote_resource_max_size(cls, value: int) -> int:
-        """校验远程资源最大体积.
-
-        Args:
-            value: 最大体积, 单位 KB.
-
-        Returns:
-            通过校验的最大体积.
-
-        Raises:
-            ValueError: 体积不在 1 到 51200 KB 范围内时抛出.
-        """
-        if value <= 0 or value > 51200:
-            raise ValueError(
-                "remote_resource_max_size_kb must be between 1 and 51200 (50MB)"
-            )
-        return value
-
-
-class TemplateItemConfig(BaseModel):
-    """Single template configuration."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    name: str
-    path: str
-    viewport: ViewportConfig
-    device_scale_factor: int | None = None
-    jpeg_quality: int | None = None
-    show_kfc: bool = True
-    show_stock: bool = True
-    show_daily_english: bool = True
-
-    @field_validator("name")
-    @classmethod
-    def validate_name(cls, value: str) -> str:
-        """校验模板名称.
-
-        Args:
-            value: 模板名称.
-
-        Returns:
-            通过校验的模板名称.
-
-        Raises:
-            ValueError: 名称为空或包含非法字符时抛出.
-        """
-        if not value:
-            raise ValueError("name cannot be empty")
-        if not _TEMPLATE_NAME_PATTERN.match(value):
-            raise ValueError(
-                "name must contain only alphanumeric characters, underscores, and hyphens"
-            )
-        return value
-
-    @field_validator("path")
-    @classmethod
-    def validate_path(cls, value: str) -> str:
-        """校验模板路径非空.
-
-        Args:
-            value: 模板文件路径.
-
-        Returns:
-            原始模板路径.
-
-        Raises:
-            ValueError: 路径为空时抛出.
-        """
-        if not value:
-            raise ValueError("path cannot be empty")
-        return value
-
-    @field_validator("jpeg_quality")
-    @classmethod
-    def validate_jpeg_quality(cls, value: int | None) -> int | None:
-        """校验单个模板的 JPEG 质量覆盖值.
-
-        Args:
-            value: 模板级 JPEG 质量值, 未设置时为 None.
-
-        Returns:
-            原始质量值或 None.
-
-        Raises:
-            ValueError: 质量值不在 1 到 100 范围内时抛出.
-        """
-        if value is None:
-            return value
-        if value <= 0 or value > 100:
-            raise ValueError("jpeg_quality must be between 1 and 100")
-        return value
-
-
-class TemplatesConfig(BaseModel):
-    """Multi-template configuration."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    default: str | None = None
-    dir: str = "templates"
-    config: TemplateRenderConfig = Field(default_factory=TemplateRenderConfig)
-    items: list[TemplateItemConfig] = Field(default_factory=list, exclude=True)
-
-    @field_validator("items")
-    @classmethod
-    def validate_items(
-        cls, value: list[TemplateItemConfig]
-    ) -> list[TemplateItemConfig]:
-        """校验模板配置项名称唯一.
-
-        Args:
-            value: 模板配置项列表.
-
-        Returns:
-            原始模板配置项列表.
-
-        Raises:
-            ValueError: 存在重复模板名称时抛出.
-        """
-        names = [item.name for item in value]
-        if len(set(names)) != len(names):
-            raise ValueError("template names must be unique")
-        return value
-
-    def get_template(self, name: str | None = None) -> TemplateItemConfig:
-        """按名称获取模板配置.
-
-        Args:
-            name: 指定模板名称. 未提供时使用 default, 再退回第一个模板.
-
-        Returns:
-            匹配到的模板配置项.
-
-        Raises:
-            ValueError: 模板列表为空或目标模板不存在时抛出.
-        """
-        if not self.items:
-            raise ValueError("templates.items cannot be empty")
-        resolved_name = name or self.default or self.items[0].name
-        for item in self.items:
-            if item.name == resolved_name:
-                return item
-        raise ValueError(f"Template not found: {resolved_name}")
-
-
-# ---------------------------------------------------------------------------
-# Logging / Timezone
-# ---------------------------------------------------------------------------
+    api_key: str = ""
+    preview_wait_timeout_sec: float = Field(default=2.0, gt=0, allow_inf_nan=False)
 
 
 class LoggingConfig(BaseModel):
-    """Logging configuration."""
+    """日志配置。"""
 
     model_config = ConfigDict(extra="forbid")
 
     level: str = "INFO"
     file: str = ""
+    max_bytes: int = Field(default=10 * 1024 * 1024, gt=0)
+    backup_count: int = Field(default=5, ge=0)
 
     @field_validator("level")
     @classmethod
@@ -952,7 +237,7 @@ class LoggingConfig(BaseModel):
 
 
 class TimezoneConfig(BaseModel):
-    """Timezone configuration."""
+    """时区配置。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -986,7 +271,7 @@ class TimezoneConfig(BaseModel):
         try:
             ZoneInfo(value)
             return value
-        except Exception:  # nosec B110 - intentional fallback to UTC offset parsing
+        except Exception:  # nosec B110 - 有意回退到 UTC 偏移量解析
             pass
 
         match = _UTC_OFFSET_PATTERN.match(value)
@@ -1002,18 +287,48 @@ class TimezoneConfig(BaseModel):
         raise ValueError(f"Invalid timezone: {value}")
 
 
-# ---------------------------------------------------------------------------
-# Top-level AppConfig
-# ---------------------------------------------------------------------------
+class _FilteredEnvSettingsSource(PydanticBaseSettingsSource):
+    """仅保留带前缀且对应已知配置段或其直接字段的环境变量名。"""
 
-T = TypeVar("T", bound=DataSourceBase)
+    def __init__(self, source: EnvSettingsSource) -> None:
+        super().__init__(source.settings_cls)
+        self.source = source
+
+    def get_field_value(
+        self, field: FieldInfo, field_name: str
+    ) -> tuple[Any, str, bool]:
+        return self.source.get_field_value(field, field_name)
+
+    def __call__(self) -> dict[str, Any]:
+        source = self.source
+        prefix = source.env_prefix
+        canonical_names: set[str] = set()
+        for section, field in self.settings_cls.model_fields.items():
+            canonical_names.add(f"{prefix}{section}")
+            model = field.annotation
+            if isinstance(model, type) and issubclass(model, BaseModel):
+                for key in model.model_fields:
+                    canonical_names.add(f"{prefix}{section}_{key}")
+
+        if not source.case_sensitive:
+            canonical_names = {name.lower() for name in canonical_names}
+
+        filtered = {
+            name: value
+            for name, value in source.env_vars.items()
+            if name in canonical_names
+        }
+        source.env_vars = filtered
+        return source()
 
 
 class AppConfig(BaseSettings):
-    """Main application configuration."""
+    """应用主配置。"""
 
     model_config = SettingsConfigDict(
         extra="forbid",
+        hide_input_in_errors=True,
+        env_prefix="MOYUREN_",
         env_nested_delimiter="_",
         env_nested_max_split=1,
         env_file=".env",
@@ -1025,12 +340,21 @@ class AppConfig(BaseSettings):
     scheduler: SchedulerConfig
     cache: CacheConfig
     ops: OpsConfig = Field(default_factory=OpsConfig)
+    metrics: MetricsConfig = Field(default_factory=MetricsConfig)
+    feed: FeedConfig = Field(default_factory=FeedConfig)
+    notify: NotifyConfig = Field(default_factory=NotifyConfig)
     templates: TemplatesConfig
     data_sources: list[DataSource]
     logging: LoggingConfig
     network: NetworkConfig = Field(default_factory=NetworkConfig)
     instances: InstancesConfig = Field(default_factory=InstancesConfig)
     timezone: TimezoneConfig = Field(default_factory=TimezoneConfig)
+
+    _templates_fingerprint: tuple[tuple[str, int, int], ...] | None = PrivateAttr(
+        default=None
+    )
+    _templates_last_check: float = PrivateAttr(default=float("-inf"))
+    _templates_reload_lock: threading.Lock = PrivateAttr(default_factory=threading.Lock)
 
     @model_validator(mode="after")
     def validate_unique_source_types(self) -> "AppConfig":
@@ -1045,6 +369,9 @@ class AppConfig(BaseSettings):
         source_types = [source.type for source in self.data_sources]
         if len(set(source_types)) != len(source_types):
             raise ValueError("data_sources types must be unique")
+        # 节假日默认启用：未配置时补默认项，仅显式 enabled: false 才禁用
+        if "holiday" not in source_types:
+            self.data_sources.append(HolidaySource())
         return self
 
     @classmethod
@@ -1068,7 +395,12 @@ class AppConfig(BaseSettings):
         Returns:
             按优先级排列的配置源元组.
         """
-        return env_settings, dotenv_settings, init_settings, file_secret_settings
+        return (
+            _FilteredEnvSettingsSource(cast(EnvSettingsSource, env_settings)),
+            _FilteredEnvSettingsSource(cast(EnvSettingsSource, dotenv_settings)),
+            init_settings,
+            file_secret_settings,
+        )
 
     def get_source(self, source_type: type[T]) -> T | None:
         """按配置类型获取已启用的数据源.
@@ -1096,12 +428,44 @@ class AppConfig(BaseSettings):
         Side Effects:
             当 templates.items 为空时执行模板发现并写回 self.templates.items.
         """
-        if not self.templates.items:
-            from app.services.template_discovery import TemplateDiscovery
+        from app.services.template_discovery import TemplateDiscovery
 
-            discovery = TemplateDiscovery()
-            items = discovery.discover(self.templates.dir, self.templates.config)
-            self.templates.items = items
+        discovery = TemplateDiscovery()
+        with self._templates_reload_lock:
+            if not self.templates.items:
+                items = discovery.discover(self.templates.dir, self.templates.config)
+                self.templates.items = items
+                self._templates_fingerprint = discovery.fingerprint(self.templates.dir)
+                self._templates_last_check = time.monotonic()
+            elif self.templates.hot_reload:
+                now = time.monotonic()
+                if now - self._templates_last_check >= self.templates.hot_reload_interval_sec:
+                    # 目录指纹只包含一次 glob/stat，并按配置节流，避免频繁扫描模板目录。
+                    self._templates_last_check = now
+                    try:
+                        fingerprint = discovery.fingerprint(self.templates.dir)
+                        if fingerprint != self._templates_fingerprint:
+                            items = discovery.discover(
+                                self.templates.dir,
+                                self.templates.config,
+                                strict=True,
+                            )
+                            if self.templates.default and not any(
+                                item.name == self.templates.default for item in items
+                            ):
+                                logging.getLogger(__name__).warning(
+                                    "Default template '%s' was removed; using '%s'",
+                                    self.templates.default,
+                                    items[0].name,
+                                )
+                                self.templates.default = items[0].name
+                            self.templates.items = items
+                            self._templates_fingerprint = fingerprint
+                    except Exception as exc:
+                        logging.getLogger(__name__).warning(
+                            "Template hot reload failed; keeping previous templates: %s",
+                            exc,
+                        )
         # 验证 default（无条件执行）
         if self.templates.default:
             names = [item.name for item in self.templates.items]
@@ -1110,6 +474,12 @@ class AppConfig(BaseSettings):
                     f"default template '{self.templates.default}' not found: {names}"
                 )
         return self.templates
+
+    async def get_templates_config_async(self) -> TemplatesConfig:
+        """在工作线程中安全执行带同步锁的模板发现与热重载检查。"""
+        import asyncio
+
+        return await asyncio.to_thread(self.get_templates_config)
 
     @classmethod
     def from_yaml(cls, path: str = "config.yaml") -> "AppConfig":
@@ -1144,5 +514,47 @@ class AppConfig(BaseSettings):
 
 
 def load_config(path: str = "config.yaml") -> AppConfig:
-    """Load and validate application configuration."""
+    """加载并校验应用配置。"""
     return AppConfig.from_yaml(path)
+
+
+__all__ = [
+    "AppConfig",
+    "CacheConfig",
+    "CrazyThursdaySource",
+    "DailyEnglishSource",
+    "DataSource",
+    "DataSourceBase",
+    "FeedConfig",
+    "FunContentEndpoint",
+    "FunContentSource",
+    "GoldPriceSource",
+    "HolidaySource",
+    "InstancesConfig",
+    "LoggingConfig",
+    "MetricsConfig",
+    "NetworkConfig",
+    "NewsSource",
+    "NotifyConfig",
+    "NotifyTrigger",
+    "OpsConfig",
+    "PathsConfig",
+    "PaydayConfig",
+    "SOLAR_TERM_SEASONS",
+    "SQLiteBackendConfig",
+    "SchedulerConfig",
+    "ServerConfig",
+    "StockIndexItem",
+    "StockIndexSource",
+    "TemplateItemConfig",
+    "TemplateRenderConfig",
+    "TemplatesConfig",
+    "TextLimitsConfig",
+    "ThemesConfig",
+    "TimezoneConfig",
+    "ViewportConfig",
+    "WebhookConfig",
+    "_default_notify_triggers",
+    "_normalize_hostname",
+    "load_config",
+]

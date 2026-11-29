@@ -218,6 +218,8 @@ def today_business() -> date:
 _LUNAR_MONTH_NAMES = {
     "正月": "正月",
     "一月": "正月",
+    "闰正月": "闰正月",
+    "闰一月": "闰正月",
     "二月": "二月",
     "三月": "三月",
     "四月": "四月",
@@ -229,6 +231,8 @@ _LUNAR_MONTH_NAMES = {
     "十月": "十月",
     "十一月": "冬月",
     "十二月": "腊月",
+    "闰十一月": "闰冬月",
+    "闰十二月": "闰腊月",
 }
 
 # 节气英文名映射
@@ -262,6 +266,39 @@ _TERM_EN_MAP = {
 
 class CalendarService:
     """Wrapper for tyme4py library to provide calendar data."""
+
+    @staticmethod
+    def get_current_solar_term(dt: date) -> str | None:
+        """返回当天所在节气区间的名称，与展示用的下个节气倒计时区分。"""
+        try:
+            return str(SolarDay.from_ymd(dt.year, dt.month, dt.day).get_term().get_name())
+        except Exception as e:
+            logger.warning("Failed to get current solar term for %s: %s", dt, e)
+            return None
+
+    @staticmethod
+    def is_spring_festival_period(dt: date) -> bool:
+        """判断是否在除夕至正月十五（含首尾），显式排除闰正月。"""
+        try:
+            solar = SolarDay.from_ymd(dt.year, dt.month, dt.day)
+            lunar = solar.get_lunar_day()
+            lunar_month = lunar.get_lunar_month()
+            if (
+                not lunar_month.is_leap()
+                and lunar.get_month() == 1
+                and lunar.get_day() <= 15
+            ):
+                return True
+            tomorrow = solar.next(1).get_lunar_day()
+            tomorrow_month = tomorrow.get_lunar_month()
+            return bool(
+                not tomorrow_month.is_leap()
+                and tomorrow.get_month() == 1
+                and tomorrow.get_day() == 1
+            )
+        except Exception as e:
+            logger.warning("Failed to check spring festival period for %s: %s", dt, e)
+            return False
 
     @staticmethod
     def get_lunar_info(dt: date) -> dict[str, str]:
@@ -424,9 +461,13 @@ class CalendarService:
             legal_holiday = solar.get_legal_holiday()
 
             return {
-                "festival_solar": str(solar_festival) if solar_festival else None,
-                "festival_lunar": str(lunar_festival) if lunar_festival else None,
-                "legal_holiday": str(legal_holiday) if legal_holiday else None,
+                "festival_solar": solar_festival.get_name() if solar_festival else None,
+                "festival_lunar": lunar_festival.get_name() if lunar_festival else None,
+                "legal_holiday": (
+                    legal_holiday.get_name()
+                    if legal_holiday and not legal_holiday.is_work()
+                    else None
+                ),
             }
         except Exception as e:
             logger.warning("Failed to get festivals for %s: %s", dt, e)
@@ -465,6 +506,19 @@ class CalendarService:
             }
 
     @staticmethod
+    def get_day_off_status(dt: date) -> tuple[bool, str | None]:
+        """返回休息状态和法定假日名称，补班优先于普通周末。"""
+        try:
+            solar = SolarDay.from_ymd(dt.year, dt.month, dt.day)
+            legal_holiday = solar.get_legal_holiday()
+            if legal_holiday is not None:
+                is_off = not legal_holiday.is_work()
+                return is_off, legal_holiday.get_name() if is_off else None
+        except Exception as e:
+            logger.warning("Failed to check day-off status for %s: %s", dt, e)
+        return dt.weekday() >= 5, None
+
+    @staticmethod
     def is_holiday(dt: date) -> bool:
         """Check if the given date is a holiday.
 
@@ -472,12 +526,12 @@ class CalendarService:
             dt: The date to check.
 
         Returns:
-            True if it's a legal holiday, False otherwise.
+            True if it's a legal day off, False otherwise.
         """
         try:
             solar = SolarDay.from_ymd(dt.year, dt.month, dt.day)
             legal_holiday = solar.get_legal_holiday()
-            return legal_holiday is not None
+            return legal_holiday is not None and not legal_holiday.is_work()
         except Exception as e:
             logger.warning("Failed to check holiday for %s: %s", dt, e)
             return False
@@ -549,7 +603,8 @@ class CalendarService:
         """
         result = []
         try:
-            for year in (dt.year, dt.year + 1):
+            lunar_year = SolarDay.from_ymd(dt.year, dt.month, dt.day).get_lunar_day().get_year()
+            for year in range(lunar_year - 1, lunar_year + 2):
                 for idx in range(20):  # 每年最多20个节日
                     try:
                         festival = LunarFestival.from_index(year, idx)

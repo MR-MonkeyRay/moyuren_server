@@ -1,11 +1,8 @@
 name: Build and Publish Docker Image
 
-# 触发策略：仅在 CI 通过后构建（main/develop 分支）+ 手动触发
+# 自动发布由同一提交的 CI 调用；保留手动发布入口。
 on:
-  workflow_run:
-    workflows: ["CI"]
-    types: [completed]
-    branches: [main, develop]
+  workflow_call:
   workflow_dispatch:
     inputs:
       force_publish:
@@ -19,6 +16,13 @@ on:
         type: string
         default: ''
 
+concurrency:
+  group: docker-publish-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
 env:
   GHCR_REGISTRY: ghcr.io
   DOCKERHUB_REGISTRY: docker.io
@@ -26,89 +30,62 @@ env:
   DOCKERHUB_IMAGE: ${{ vars.DOCKERHUB_IMAGE || format('{0}/moyuren-server', secrets.DOCKERHUB_USERNAME) }}
 
 jobs:
-  # 创建 Git Tag（仅 main 分支）
-  create-tag:
+  # 第一步（仅 main 分支只读检查）：提取版本号并判断远端是否尚未创建对应 Git Tag，避免构建失败时提前污染远端 Tag
+  prepare-version:
     runs-on: ubuntu-latest
-    # workflow_run 触发时检查 CI 是否成功且来自 push 事件，workflow_dispatch 手动触发时跳过检查
-    if: |
-      (github.event_name == 'workflow_dispatch' ||
-       (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')) &&
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' ||
-       github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == 'main')
+    if: github.ref == 'refs/heads/main'
     permissions:
-      contents: write
+      contents: read
       actions: read
     outputs:
-      version: ${{ steps.tag.outputs.version }}
-      tag_created: ${{ steps.tag.outputs.tag_created }}
+      version: ${{ steps.version.outputs.version }}
+      should_create_tag: ${{ steps.version.outputs.should_create_tag }}
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # workflow_run 触发时需要 checkout CI 测试过的提交
-          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Verify latest CI status for manual publish
         if: github.event_name == 'workflow_dispatch' && inputs.force_publish != true
-        uses: actions/github-script@v7
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             const script = require('./.github/scripts/verify-ci-status.js');
             await script({github, context, core});
 
-      - name: Configure Git
+      - name: Inspect project version and existing tags
+        id: version
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
+          set -euo pipefail
+          VERSION=$(python3 -c 'import pathlib, re; text = pathlib.Path("app/__init__.py").read_text(encoding="utf-8"); m = re.search(r"__version__\s*=\s*\"([^\"]+)\"", text); print(m.group(1) if m else "")')
+          echo "Current version: ${VERSION}"
 
-      - name: Extract version and create tag
-        id: tag
-        run: |
-          # 从 app/__init__.py 提取版本号
-          VERSION=$(grep -oP '__version__\s*=\s*"\K[^"]+' app/__init__.py || true)
-          echo "Current version: $VERSION"
-
-          # 校验版本号非空
-          if [[ -z "$VERSION" ]]; then
+          if [[ -z "${VERSION}" ]]; then
             echo "::error::Failed to extract version from app/__init__.py"
             exit 1
           fi
 
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
 
-          # 检查 tag 是否已存在
-          if git tag -l "v$VERSION" | grep -q "v$VERSION"; then
-            echo "::warning::Tag v$VERSION already exists, skipping tag creation"
-            echo "tag_created=false" >> $GITHUB_OUTPUT
-            exit 0
+          if git show-ref --verify --quiet "refs/tags/v${VERSION}"; then
+            echo "::notice::Tag v${VERSION} already exists; version tag and GitHub Release will be skipped."
+            echo "should_create_tag=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_create_tag=true" >> "$GITHUB_OUTPUT"
           fi
 
-          # 创建并推送 tag
-          echo "Creating tag v$VERSION"
-          git tag "v$VERSION"
-          git push origin "v$VERSION"
-          echo "tag_created=true" >> $GITHUB_OUTPUT
-          echo "Successfully created and pushed tag v$VERSION"
-
-  # 构建并推送 Docker 镜像
+  # 第二步：构建并推送多架构 Docker 镜像
   build:
     runs-on: ubuntu-latest
-    needs: [create-tag]
-    # workflow_run 触发时要求 CI 成功；workflow_dispatch 需 force_publish=true 或在 main/develop 分支
+    needs: [prepare-version]
     if: |
       always() &&
-      (needs.create-tag.result == 'success' || needs.create-tag.result == 'skipped') &&
-      (
-        (github.event_name == 'workflow_run' &&
-         github.event.workflow_run.conclusion == 'success' &&
-         github.event.workflow_run.event == 'push') ||
-        (github.event_name == 'workflow_dispatch' &&
-         (inputs.force_publish == true ||
-          github.ref == 'refs/heads/main' ||
-          github.ref == 'refs/heads/develop'))
-      )
+      (needs.prepare-version.result == 'success' || needs.prepare-version.result == 'skipped') &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop' ||
+       (github.event_name == 'workflow_dispatch' && inputs.force_publish == true))
     permissions:
       contents: read
       packages: write
@@ -116,59 +93,77 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # workflow_run 触发时需要 checkout CI 测试过的提交
-          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Validate force publish reason
         if: github.event_name == 'workflow_dispatch' && inputs.force_publish == true
+        env:
+          FORCE_REASON: ${{ inputs.force_reason }}
         run: |
-          if [[ -z "${{ inputs.force_reason }}" ]]; then
+          if [[ -z "${FORCE_REASON}" ]]; then
             echo "::warning::Force publish without reason. Consider providing force_reason for audit trail."
           else
-            echo "Force publish reason: ${{ inputs.force_reason }}"
+            echo "Force publish reason: ${FORCE_REASON}"
           fi
 
-      - name: Verify latest CI status for manual publish
-        if: github.event_name == 'workflow_dispatch' && inputs.force_publish != true
-        uses: actions/github-script@v7
+      - name: Verify latest CI status for manual publish (non-main)
+        if: github.event_name == 'workflow_dispatch' && inputs.force_publish != true && github.ref != 'refs/heads/main'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             const script = require('./.github/scripts/verify-ci-status.js');
             await script({github, context, core});
 
-      - name: Validate Docker image name
+      - name: Validate Docker image names
+        id: validate-docker
+        env:
+          HAS_DOCKERHUB_CREDS: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
         run: |
           set -euo pipefail
+          IMAGE_NAME_LOWER=$(printf '%s' "${IMAGE_NAME}" | tr '[:upper:]' '[:lower:]')
+          echo "image_name=${IMAGE_NAME_LOWER}" >> "$GITHUB_OUTPUT"
+
+          if [[ "${HAS_DOCKERHUB_CREDS}" != "true" ]]; then
+            echo "::warning::Docker Hub credentials are not configured; publishing to GHCR only."
+            echo "dockerhub_enabled=false" >> "$GITHUB_OUTPUT"
+            echo "dockerhub_image=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          DOCKERHUB_IMAGE_LOWER=$(printf '%s' "${DOCKERHUB_IMAGE}" | tr '[:upper:]' '[:lower:]')
           echo "::group::Effective configuration"
-          echo "  DOCKERHUB_IMAGE: ${DOCKERHUB_IMAGE}"
+          echo "  DOCKERHUB_IMAGE: ${DOCKERHUB_IMAGE_LOWER}"
           echo "::endgroup::"
 
-          # Must match Docker namespace/image format (segments separated by . _ -)
-          if [[ ! "${DOCKERHUB_IMAGE}" =~ ^[a-z0-9]+([._-][a-z0-9]+)*/[a-z0-9]+([._-][a-z0-9]+)*$ ]]; then
-            echo "::error::DOCKERHUB_IMAGE must match 'namespace/image' format (lowercase), got '${DOCKERHUB_IMAGE}'"
+          # 先转小写再校验 Docker namespace/image 格式（分段以 . _ - 分隔）
+          if [[ ! "${DOCKERHUB_IMAGE_LOWER}" =~ ^[a-z0-9]+([._-][a-z0-9]+)*/[a-z0-9]+([._-][a-z0-9]+)*$ ]]; then
+            echo "::error::DOCKERHUB_IMAGE must match 'namespace/image' format, got '${DOCKERHUB_IMAGE}'"
             exit 1
           fi
 
+          echo "dockerhub_enabled=true" >> "$GITHUB_OUTPUT"
+          echo "dockerhub_image=${DOCKERHUB_IMAGE_LOWER}" >> "$GITHUB_OUTPUT"
           echo "✅ Docker image name validation passed"
 
       - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.GHCR_REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Log in to Docker Hub
-        uses: docker/login-action@v3
+        if: steps.validate-docker.outputs.dockerhub_enabled == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.DOCKERHUB_REGISTRY }}
           username: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -176,82 +171,78 @@ jobs:
 
       - name: Generate Docker tags
         id: tags
+        env:
+          COMMIT_SHA: ${{ github.sha }}
+          SHOULD_CREATE_TAG: ${{ needs.prepare-version.outputs.should_create_tag }}
+          ACTUAL_BRANCH: ${{ github.ref_name }}
+          IMAGE_NAME_LOWER: ${{ steps.validate-docker.outputs.image_name }}
+          DOCKERHUB_ENABLED: ${{ steps.validate-docker.outputs.dockerhub_enabled }}
+          DOCKERHUB_IMAGE_LOWER: ${{ steps.validate-docker.outputs.dockerhub_image }}
         run: |
-          # 将仓库名转为小写（Docker 要求）
-          IMAGE_NAME_LOWER=$(echo "${{ env.IMAGE_NAME }}" | tr '[:upper:]' '[:lower:]')
-          DOCKERHUB_IMAGE_LOWER=$(echo "${{ env.DOCKERHUB_IMAGE }}" | tr '[:upper:]' '[:lower:]')
-
-          # 获取短 commit SHA（workflow_run 时使用 CI 测试过的提交）
-          if [[ "${{ github.event_name }}" == "workflow_run" ]]; then
-            SHORT_SHA=$(echo "${{ github.event.workflow_run.head_sha }}" | cut -c1-7)
-          else
-            SHORT_SHA=$(echo "${{ github.sha }}" | cut -c1-7)
-          fi
-
-          # 从 app/__init__.py 读取项目版本号
-          PROJECT_VERSION=$(grep -oP '__version__\s*=\s*"\K[^"]+' app/__init__.py || echo "0.0.0")
+          set -euo pipefail
+          SHORT_SHA="${COMMIT_SHA:0:7}"
+          PROJECT_VERSION=$(python3 -c 'import pathlib, re; text = pathlib.Path("app/__init__.py").read_text(encoding="utf-8"); m = re.search(r"__version__\s*=\s*\"([^\"]+)\"", text); print(m.group(1) if m else "0.0.0")')
           echo "Project version: ${PROJECT_VERSION}"
-
-          # 获取 tag_created 状态（仅 main 分支有效）
-          TAG_CREATED="${{ needs.create-tag.outputs.tag_created }}"
-
-          # 获取实际分支名（处理 workflow_run 触发的情况）
-          if [[ "${{ github.event_name }}" == "workflow_run" ]]; then
-            ACTUAL_BRANCH="${{ github.event.workflow_run.head_branch }}"
-          else
-            ACTUAL_BRANCH="${{ github.ref_name }}"
-          fi
           echo "Actual branch: ${ACTUAL_BRANCH}"
 
-          # 初始化标签列表
           GHCR_TAGS=""
           DOCKERHUB_TAGS=""
 
           if [[ "${ACTUAL_BRANCH}" == "main" ]]; then
-            # main 分支：始终推送 latest
-            GHCR_TAGS="${{ env.GHCR_REGISTRY }}/${IMAGE_NAME_LOWER}:latest"
-            DOCKERHUB_TAGS="${{ env.DOCKERHUB_REGISTRY }}/${DOCKERHUB_IMAGE_LOWER}:latest"
+            GHCR_TAGS="${GHCR_REGISTRY}/${IMAGE_NAME_LOWER}:latest"
+            if [[ "${DOCKERHUB_ENABLED}" == "true" ]]; then
+              DOCKERHUB_TAGS="${DOCKERHUB_REGISTRY}/${DOCKERHUB_IMAGE_LOWER}:latest"
+            fi
 
-            # 仅当创建了新 tag 时才推送版本号 tag（防止覆盖旧版本）
-            if [[ "${TAG_CREATED}" == "true" ]]; then
-              GHCR_TAGS="${{ env.GHCR_REGISTRY }}/${IMAGE_NAME_LOWER}:v${PROJECT_VERSION},${GHCR_TAGS}"
-              DOCKERHUB_TAGS="${{ env.DOCKERHUB_REGISTRY }}/${DOCKERHUB_IMAGE_LOWER}:v${PROJECT_VERSION},${DOCKERHUB_TAGS}"
-              echo "New tag created, pushing version tag v${PROJECT_VERSION}"
+            if [[ "${SHOULD_CREATE_TAG}" == "true" ]]; then
+              GHCR_TAGS="${GHCR_REGISTRY}/${IMAGE_NAME_LOWER}:v${PROJECT_VERSION},${GHCR_TAGS}"
+              if [[ "${DOCKERHUB_ENABLED}" == "true" ]]; then
+                DOCKERHUB_TAGS="${DOCKERHUB_REGISTRY}/${DOCKERHUB_IMAGE_LOWER}:v${PROJECT_VERSION},${DOCKERHUB_TAGS}"
+              fi
+              echo "New version detected, pushing version tag v${PROJECT_VERSION}"
             else
-              echo "::warning::Tag already exists, only pushing latest to avoid overwriting"
+              echo "::notice::Tag v${PROJECT_VERSION} already exists, pushing latest and commit SHA tags only"
             fi
           else
-            # 其他分支（develop 等）：使用版本号+SHA+分支名
-            # 清理分支名：将 / 和 _ 替换为 -，截断到 30 字符防止超长
-            BRANCH_SUFFIX=$(echo "${ACTUAL_BRANCH}" | sed 's|/|-|g' | sed 's|_|-|g' | sed 's/[^a-zA-Z0-9._-]/-/g' | cut -c1-30)
-
-            GHCR_TAGS="${{ env.GHCR_REGISTRY }}/${IMAGE_NAME_LOWER}:v${PROJECT_VERSION}-${SHORT_SHA}-${BRANCH_SUFFIX}"
-            GHCR_TAGS="${GHCR_TAGS},${{ env.GHCR_REGISTRY }}/${IMAGE_NAME_LOWER}:latest-${BRANCH_SUFFIX}"
-            DOCKERHUB_TAGS="${{ env.DOCKERHUB_REGISTRY }}/${DOCKERHUB_IMAGE_LOWER}:v${PROJECT_VERSION}-${SHORT_SHA}-${BRANCH_SUFFIX}"
-            DOCKERHUB_TAGS="${DOCKERHUB_TAGS},${{ env.DOCKERHUB_REGISTRY }}/${DOCKERHUB_IMAGE_LOWER}:latest-${BRANCH_SUFFIX}"
+            BRANCH_SUFFIX=$(printf '%s' "${ACTUAL_BRANCH}" | sed 's|/|-|g' | sed 's|_|-|g' | sed 's/[^a-zA-Z0-9._-]/-/g' | cut -c1-30)
+            GHCR_TAGS="${GHCR_REGISTRY}/${IMAGE_NAME_LOWER}:v${PROJECT_VERSION}-${SHORT_SHA}-${BRANCH_SUFFIX}"
+            GHCR_TAGS="${GHCR_TAGS},${GHCR_REGISTRY}/${IMAGE_NAME_LOWER}:latest-${BRANCH_SUFFIX}"
+            if [[ "${DOCKERHUB_ENABLED}" == "true" ]]; then
+              DOCKERHUB_TAGS="${DOCKERHUB_REGISTRY}/${DOCKERHUB_IMAGE_LOWER}:v${PROJECT_VERSION}-${SHORT_SHA}-${BRANCH_SUFFIX}"
+              DOCKERHUB_TAGS="${DOCKERHUB_TAGS},${DOCKERHUB_REGISTRY}/${DOCKERHUB_IMAGE_LOWER}:latest-${BRANCH_SUFFIX}"
+            fi
           fi
 
-          # 合并所有 tags
-          ALL_TAGS="${GHCR_TAGS},${DOCKERHUB_TAGS}"
+          # 每次构建都推送不可变的 commit SHA 标签（修复缺失 DOCKERHUB_REGISTRY 前缀问题）
+          GHCR_TAGS="${GHCR_TAGS},${GHCR_REGISTRY}/${IMAGE_NAME_LOWER}:sha-${SHORT_SHA}"
+          if [[ "${DOCKERHUB_ENABLED}" == "true" ]]; then
+            DOCKERHUB_TAGS="${DOCKERHUB_TAGS},${DOCKERHUB_REGISTRY}/${DOCKERHUB_IMAGE_LOWER}:sha-${SHORT_SHA}"
+            ALL_TAGS="${GHCR_TAGS},${DOCKERHUB_TAGS}"
+            METADATA_IMAGES="${GHCR_REGISTRY}/${IMAGE_NAME_LOWER}"$'\n'"${DOCKERHUB_REGISTRY}/${DOCKERHUB_IMAGE_LOWER}"
+          else
+            ALL_TAGS="${GHCR_TAGS}"
+            METADATA_IMAGES="${GHCR_REGISTRY}/${IMAGE_NAME_LOWER}"
+          fi
 
-          echo "tags=${ALL_TAGS}" >> $GITHUB_OUTPUT
-          echo "image_name=${IMAGE_NAME_LOWER}" >> $GITHUB_OUTPUT
-          echo "dockerhub_image=${DOCKERHUB_IMAGE_LOWER}" >> $GITHUB_OUTPUT
+          {
+            echo "tags=${ALL_TAGS}"
+            echo "metadata_images<<EOF"
+            echo "${METADATA_IMAGES}"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
           echo "Generated tags: ${ALL_TAGS}"
 
       - name: Extract metadata for Docker
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
-          images: |
-            ${{ env.GHCR_REGISTRY }}/${{ steps.tags.outputs.image_name }}
-            ${{ env.DOCKERHUB_REGISTRY }}/${{ steps.tags.outputs.dockerhub_image }}
+          images: ${{ steps.tags.outputs.metadata_images }}
 
-      # 构建并推送多架构镜像
       - name: Build and push Docker image
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
+          file: docker/Dockerfile
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.tags.outputs.tags }}
@@ -259,24 +250,43 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  # 创建 GitHub Release（仅在 tag 创建成功后）
+  # 第三步：仅在 main 分支镜像构建推送成功且确属新版本时创建 Git Tag 与 GitHub Release
   release:
     runs-on: ubuntu-latest
-    needs: [create-tag, build]
-    if: always() && needs.create-tag.result == 'success' && needs.build.result == 'success'
+    needs: [prepare-version, build]
+    if: |
+      always() &&
+      github.ref == 'refs/heads/main' &&
+      needs.prepare-version.result == 'success' &&
+      needs.build.result == 'success' &&
+      needs.prepare-version.outputs.should_create_tag == 'true'
     permissions:
       contents: write
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+
+      - name: Create and push Git tag
+        env:
+          VERSION: ${{ needs.prepare-version.outputs.version }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          if git ls-remote --exit-code --tags origin "refs/tags/v${VERSION}" >/dev/null 2>&1; then
+            echo "::notice::Tag v${VERSION} was already pushed concurrently."
+          else
+            git tag "v${VERSION}" "${GITHUB_SHA}"
+            git push origin "refs/tags/v${VERSION}"
+          fi
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
-          tag_name: v${{ needs.create-tag.outputs.version }}
-          name: v${{ needs.create-tag.outputs.version }}
+          tag_name: v${{ needs.prepare-version.outputs.version }}
+          name: v${{ needs.prepare-version.outputs.version }}
           generate_release_notes: true
           make_latest: true

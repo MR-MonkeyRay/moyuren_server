@@ -1,16 +1,18 @@
-"""基于 fcntl.flock 的异步文件锁实现
+"""基于 fcntl.flock 的异步文件锁与写临界区线程保护实现。
 
-仅支持 Unix 系统（fcntl），使用非阻塞模式 + 轮询实现异步锁获取。
+仅支持 Unix 系统（fcntl），结合进程内 asyncio.Lock 公平排队与非阻塞 flock 轮询实现跨协程/跨进程互斥。
 fd 在事件循环线程同步打开/关闭，避免 thread-local 和取消泄漏问题。
 """
 
 import asyncio
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 import errno
 import logging
 import os
-from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import AsyncIterator
+from typing import Any
+from weakref import WeakValueDictionary
 
 try:
     import fcntl
@@ -22,13 +24,40 @@ except ImportError as e:
 
 logger = logging.getLogger(__name__)
 
+# 同进程多协程竞争同一锁路径时前置 FIFO 排队，减少多余 fd 与轮询开销
+_inproc_locks: WeakValueDictionary[Path, asyncio.Lock] = WeakValueDictionary()
+
 
 class FileLockError(Exception):
-    """文件锁基础异常"""
+    """文件锁基础异常。"""
 
 
 class FileLockTimeout(FileLockError):
-    """文件锁获取超时"""
+    """文件锁获取超时。"""
+
+
+async def run_in_thread_shielded[T](
+    func: Callable[..., T], /, *args: Any, **kwargs: Any
+) -> T:
+    """在工作线程中执行关键落盘操作；若协程被取消，等待线程执行完毕后再传播取消。
+
+    用于文件锁临界区内的原子写盘或变体写入，防止外层协程取消后提前释放 flock
+    而底层 OS 线程仍在后台覆盖目标文件。
+
+    Args:
+        func: 待在工作线程执行的同步函数。
+        *args: 位置参数。
+        **kwargs: 关键字参数。
+
+    Returns:
+        同步函数的返回值。
+    """
+    task = asyncio.create_task(asyncio.to_thread(func, *args, **kwargs))
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        await asyncio.gather(task, return_exceptions=True)
+        raise
 
 
 @asynccontextmanager
@@ -37,24 +66,16 @@ async def async_file_lock(
     timeout: float = 5.0,
     poll_interval: float = 0.05,
 ) -> AsyncIterator[None]:
-    """异步文件锁 context manager
-
-    使用 fcntl.flock 实现跨进程文件锁，通过非阻塞模式 + 轮询实现异步等待。
-    文件描述符在主线程管理，避免 thread-local 问题。
+    """异步文件锁上下文管理器。
 
     Args:
-        lock_path: 锁文件路径
-        timeout: 获取锁的超时时间（秒），默认 5.0
-        poll_interval: 轮询间隔（秒），默认 0.05
+        lock_path: 锁文件路径。
+        timeout: 获取锁的超时时间（秒），默认 5.0。
+        poll_interval: 跨进程锁轮询间隔（秒），默认 0.05。
 
     Raises:
-        FileLockTimeout: 超时未能获取锁
-        FileLockError: 其他文件锁相关错误
-
-    Example:
-        async with async_file_lock(Path("/tmp/my.lock"), timeout=10.0):
-            # 执行需要互斥的操作
-            pass
+        FileLockTimeout: 超时未能获取锁。
+        FileLockError: 其他文件锁相关错误。
     """
     if timeout < 0:
         raise ValueError(f"timeout must be non-negative, got {timeout}")
@@ -62,51 +83,69 @@ async def async_file_lock(
         raise ValueError(f"poll_interval must be positive, got {poll_interval}")
 
     loop = asyncio.get_running_loop()
+    start_time = loop.time()
 
-    # 同步创建目录和打开文件（本地文件系统微秒级，避免 executor 取消导致 fd 泄漏）
     try:
         lock_path.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o644)
+        resolved_key = lock_path.resolve()
     except OSError as e:
         raise FileLockError(f"Failed to create lock file {lock_path}: {e}") from e
 
-    # 尝试获取锁（非阻塞模式 + 轮询）
-    start_time = loop.time()
-    acquired = False
+    inproc_lock = _inproc_locks.get(resolved_key)
+    if inproc_lock is None:
+        inproc_lock = asyncio.Lock()
+        _inproc_locks[resolved_key] = inproc_lock
 
+    if not inproc_lock.locked():
+        await inproc_lock.acquire()
+    elif timeout == 0:
+        raise FileLockTimeout(f"Failed to acquire lock {lock_path} within {timeout}s")
+    else:
+        try:
+            await asyncio.wait_for(inproc_lock.acquire(), timeout=timeout)
+        except TimeoutError as e:
+            raise FileLockTimeout(
+                f"Failed to acquire lock {lock_path} within {timeout}s"
+            ) from e
+
+    fd: int | None = None
+    acquired = False
     try:
+        try:
+            fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o644)
+        except OSError as e:
+            raise FileLockError(f"Failed to create lock file {lock_path}: {e}") from e
+
         while True:
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 acquired = True
                 break
             except OSError as e:
-                # EWOULDBLOCK 和 EAGAIN 表示锁被占用
                 if e.errno not in (errno.EWOULDBLOCK, errno.EAGAIN):
                     raise FileLockError(f"Failed to acquire lock {lock_path}: {e}") from e
 
-                # 检查超时
-                elapsed = loop.time() - start_time
-                if elapsed >= timeout:
+                remaining = timeout - (loop.time() - start_time)
+                if remaining <= 0:
                     raise FileLockTimeout(
                         f"Failed to acquire lock {lock_path} within {timeout}s"
-                    )
+                    ) from None
 
-                # 等待后重试
-                await asyncio.sleep(poll_interval)
+                await asyncio.sleep(min(poll_interval, remaining))
 
-        # 锁已获取，执行用户代码
         yield
 
     finally:
-        # 释放锁和关闭文件描述符
-        if acquired:
+        if acquired and fd is not None:
             try:
                 fcntl.flock(fd, fcntl.LOCK_UN)
             except OSError as e:
-                logger.warning(f"Failed to unlock {lock_path}: {e}")
+                logger.warning("Failed to unlock %s: %s", lock_path, e)
 
-        try:
-            os.close(fd)
-        except OSError as e:
-            logger.warning(f"Failed to close lock file descriptor {lock_path}: {e}")
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError as e:
+                logger.warning("Failed to close lock file descriptor %s: %s", lock_path, e)
+
+        inproc_lock.release()

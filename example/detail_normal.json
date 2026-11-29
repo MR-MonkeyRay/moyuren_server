@@ -3,6 +3,18 @@
   "updated": "2026/02/02 07:00:00",
   "updated_at": 1769986800000,
   "image": "https://api.monkeyray.net/static/moyuren_20260202_070000.jpg",
+  "variants": [
+    {
+      "image": "https://api.monkeyray.net/static/moyuren_20260202_070000.jpg",
+      "format": "jpeg",
+      "width": 2382
+    },
+    {
+      "image": "https://api.monkeyray.net/static/moyuren_20260202_070000.webp",
+      "format": "webp",
+      "width": 2382
+    }
+  ],
   "weekday": "星期一",
   "lunar_date": "腊月十五",
   "fun_content": {
@@ -31,6 +43,7 @@
     "days_left": 5,
     "is_weekend": false
   },
+  "payday": null,
   "solar_term": {
     "name": "立春",
     "name_en": "Start of Spring",
@@ -39,8 +52,17 @@
     "is_today": false
   },
   "guide": {
-    "yi": ["祭祀", "破屋", "坏垣", "馀事勿取"],
-    "ji": ["斋醮", "嫁娶", "开市"]
+    "yi": [
+      "祭祀",
+      "破屋",
+      "坏垣",
+      "馀事勿取"
+    ],
+    "ji": [
+      "斋醮",
+      "嫁娶",
+      "开市"
+    ]
   },
   "news_list": [
     "福布斯中国最新富豪榜出炉：张一鸣、钟睒睒、马化腾稳居前三",
@@ -51,7 +73,7 @@
   ],
   "news_meta": {
     "date": "2026-02-02",
-    "updated": "2026/02/02 01:44 UTC+08",
+    "updated": "2026-02-02T01:44:00+08:00",
     "updated_at": 1769967865000
   },
   "holidays": [
@@ -108,9 +130,32 @@
         "is_trading_day": true
       }
     ],
-    "updated": "2026-02-02 10:30",
+    "updated": "2026/02/02 10:30:00",
     "updated_at": 1769999400000,
-    "trading_day": { "A": true, "HK": true, "US": false },
+    "trading_day": {
+      "A": true,
+      "HK": true,
+      "US": false
+    },
     "is_stale": false
-  }
+  },
+  "gold_price": {
+    "today_price": "782.40",
+    "sell_price": "776.10",
+    "unit": "元/克"
+  },
+  "daily_english": {
+    "word": "resilient",
+    "phonetic": "/rɪˈzɪliənt/",
+    "translation": "有弹性的；能迅速恢复的",
+    "definition": "able to recover quickly after something unpleasant",
+    "collins": 3,
+    "oxford": true,
+    "tag": [
+      "cet6",
+      "ielts"
+    ]
+  },
+  "is_stale": false,
+  "source_date": "2026-02-02"
 }

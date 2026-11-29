@@ -1,14 +1,13 @@
 #!/bin/sh
 set -e
 
-PORT=${SERVER_PORT:-8000}
-HOST=${SERVER_HOST:-0.0.0.0}
+PORT=${MOYUREN_SERVER_PORT:-${SERVER_PORT:-8000}}
+HOST=${MOYUREN_SERVER_HOST:-${SERVER_HOST:-0.0.0.0}}
 
-# 以 root 启动时：初始化目录权限后降权到 appuser
+# 以 root 启动时：初始化挂载目录权限后降权到 appuser
 if [ "$(id -u)" = "0" ]; then
-    # 确保挂载目录存在且权限正确
-    mkdir -p /app/cache
-    chown -R appuser:appuser /app/cache
+    mkdir -p /app/cache /app/logs
+    chown -R appuser:appuser /app/cache /app/logs
 
     # 如果传入了自定义命令，用 gosu 降权执行
     if [ $# -gt 0 ]; then
