@@ -500,3 +500,26 @@ async def test_malformed_provider_responses_fail_safely(
     await notifier.notify({"classic": "one.png"}, DATA)
     assert _metric("malformed", "failure") == before + 1
     assert not (tmp_path / "notify_state.json").exists()
+
+
+@pytest.mark.asyncio
+async def test_separate_notifier_instances_sync_external_state_without_duplicate_send(
+    tmp_path: Path,
+) -> None:
+    """模拟双进程独立初始化的 WebhookNotifier 实例：状态文件被另一实例写入后自动同步，避免重复推送。"""
+    calls = 0
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(200, json={})
+
+    config = _config(once_per_day=True)
+    transport = httpx.MockTransport(handle)
+    notifier_a = _notifier(tmp_path, config, transport)
+    notifier_b = _notifier(tmp_path, config, transport)
+
+    await notifier_a.notify({"classic": "one.png"}, DATA)
+    await notifier_b.notify({"classic": "two.png"}, DATA)
+
+    assert calls == 1

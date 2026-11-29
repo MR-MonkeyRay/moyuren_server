@@ -222,6 +222,60 @@ class TestPublicInstanceProvider:
         assert respx.calls.call_count == 1
 
 
+
+    @respx.mock
+    @pytest.mark.asyncio
+    async def test_concurrent_get_instances_coalesces_single_http_fetch(
+        self, logger: logging.Logger
+    ) -> None:
+        """多服务并发发现实例时通过异步锁合并为单次文档请求。"""
+        import asyncio
+
+        provider = PublicInstanceProvider(logger, self.LIST_URL, timeout_sec=5)
+        route = respx.get(self.LIST_URL).mock(
+            return_value=Response(200, text=SAMPLE_MARKDOWN)
+        )
+
+        results = await asyncio.gather(*(provider.get_instances() for _ in range(6)))
+
+        assert route.call_count == 1
+        assert all(r == results[0] and len(r) == 3 for r in results)
+
+    @respx.mock
+    @pytest.mark.asyncio
+    async def test_none_allowlist_still_blocks_internal_and_rebinding_hosts(
+        self, logger: logging.Logger
+    ) -> None:
+        """即使 allowlist=None，也必须拦截内网域名、localhost 子域与 nip.io/sslip.io 重绑定主机。"""
+        markdown = "\n".join(
+            [
+                "| 实例域名 | 状态 |",
+                "| --- | --- |",
+                "| 60s.crystelf.top | ok |",
+                "| 127.0.0.1.nip.io | evil |",
+                "| 169.254.169.254.sslip.io | evil |",
+                "| admin.internal | evil |",
+                "| dev.localhost | evil |",
+            ]
+        )
+        provider = PublicInstanceProvider(logger, self.LIST_URL, allowlist=None)
+        respx.get(self.LIST_URL).mock(return_value=Response(200, text=markdown))
+
+        assert await provider.get_instances() == ["https://60s.crystelf.top"]
+
+    @pytest.mark.asyncio
+    async def test_routers_sharing_http_client_share_single_provider(
+        self, logger: logging.Logger
+    ) -> None:
+        """共享同一 AsyncClient 的多个业务服务复用同一个 PublicInstanceProvider 实例。"""
+        async with httpx.AsyncClient() as shared_client:
+            cfg = InstancesConfig(list_url=self.LIST_URL)
+            r1 = InstanceRouter.from_config(cfg, logger, http_client=shared_client)
+            r2 = InstanceRouter.from_config(cfg, logger, http_client=shared_client)
+            assert r1._provider is not None
+            assert r1._provider is r2._provider
+
+
 class TestInstanceRouterCandidates:
     """测试 InstanceRouter 候选列表的构建。"""
 

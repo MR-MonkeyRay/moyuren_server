@@ -466,11 +466,11 @@ class TestDataFetcherStaticFallback:
 
         assert urls[0] == _NEWS_STATIC_CDN_URLS[0].format(date="2026-02-23")
         assert urls[1] == _NEWS_STATIC_CDN_URLS[1].format(date="2026-02-23")
-        assert urls[2] == _NEWS_STATIC_CDN_URLS[2].format(date="2026-02-23")
-        assert urls[3] == (
+        assert urls[2] == (
             "https://ghfast.top/"
             + _NEWS_STATIC_RAW_PATH.format(date="2026-02-23")
         )
+        assert urls[3] == _NEWS_STATIC_CDN_URLS[2].format(date="2026-02-23")
 
     def test_build_static_urls_skips_prefix_without_scheme(
         self, source: NewsSource, logger: logging.Logger

@@ -1,6 +1,7 @@
 """摸鱼日历 API 服务入口。"""
 
 import asyncio
+import os
 import contextlib
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -26,7 +27,7 @@ from app.core.bootstrap import (
     warmup_daily_cache,
 )
 from app.core.config import load_config
-from app.core.errors import AppError, error_response, get_http_status
+from app.core.errors import AppError, GenerationBusyError, error_response, get_http_status
 from app.core.logging import setup_logging
 from app.core.network import httpx_client_kwargs, safe_exception_for_log
 from app.core.scheduler import TaskScheduler
@@ -88,10 +89,21 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     scheduler = TaskScheduler(config.scheduler, logger, timezone=get_business_timezone())
 
+    raw_workers = os.environ.get("WEB_CONCURRENCY") or os.environ.get("UVICORN_WORKERS")
+    if raw_workers and raw_workers.isdigit() and int(raw_workers) > 1:
+        logger.warning(
+            "Detected multi-worker deployment (workers=%s): each worker runs an in-process "
+            "scheduler; file locks will deduplicate generation/notifications, but single-worker "
+            "deployment is recommended.",
+            raw_workers,
+        )
+
     async def generate_image_task() -> None:
         """定时生成摸鱼日历图片。"""
         try:
             await generate_and_save_image(app, trigger="scheduled")
+        except GenerationBusyError:
+            logger.info("Scheduled image generation skipped (already in progress)")
         except Exception as exc:
             logger.error(
                 "Image generation task failed: %s",

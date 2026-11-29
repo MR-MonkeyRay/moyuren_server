@@ -18,6 +18,7 @@ import httpx
 
 from app.core.config import NotifyConfig, NotifyTrigger, WebhookConfig
 from app.core.errors import StorageError, WebhookDeliveryError
+from app.core.filelock import async_file_lock
 from app.core.fileutil import set_output_permissions
 from app.core.metrics import record_notify
 from app.core.network import create_async_client, safe_exception_for_log
@@ -63,7 +64,29 @@ class WebhookNotifier:
         self._owns_client = http_client is None
         self._proxy_url = proxy_url
         self._lock = asyncio.Lock()
+        self._lock_file = cache_dir / ".notify_state.lock"
+        self._state_mtime_ns = self._get_state_mtime_ns()
         self._state = self._read_state()
+
+    def _get_state_mtime_ns(self) -> int | None:
+        """返回状态文件的纳秒修改时间，文件不存在时返回 None。"""
+        try:
+            return self._state_file.stat().st_mtime_ns
+        except OSError:
+            return None
+
+    def _sync_external_state(self) -> None:
+        """当外部进程更新过状态文件时重新读取并合并已发送记录。"""
+        current_mtime_ns = self._get_state_mtime_ns()
+        if current_mtime_ns is None or current_mtime_ns == self._state_mtime_ns:
+            return
+        disk_state = self._read_state()
+        self._state_mtime_ns = current_mtime_ns
+        if disk_state["date"] == self._state["date"]:
+            for name, templates in disk_state["sent"].items():
+                self._state["sent"].setdefault(name, {}).update(templates)
+        elif disk_state["date"] > self._state["date"]:
+            self._state = disk_state
 
     def _read_state(self) -> dict[str, Any]:
         """仅读取一次发送记录；文件缺失或无效时从空记录开始。"""
@@ -101,6 +124,7 @@ class WebhookNotifier:
                 json.dump(self._state, handle, ensure_ascii=False)
             set_output_permissions(tmp_path)
             os.replace(tmp_path, self._state_file)
+            self._state_mtime_ns = self._get_state_mtime_ns()
         except OSError as exc:
             raise StorageError("Failed to persist notification state") from exc
         finally:
@@ -129,8 +153,9 @@ class WebhookNotifier:
         self, images: dict[str, str], data: dict[str, Any], trigger: NotifyTrigger,
     ) -> None:
         """在状态锁内检查发送条件并记录发送成功的消息。"""
-        # 串行检查状态并发送，避免并发生成时在同一天重复推送。
-        async with self._lock:
+        # 串行检查状态并加跨进程文件锁，避免多协程或多进程在同一天重复推送。
+        async with self._lock, async_file_lock(self._lock_file, timeout=5.0):
+            await asyncio.to_thread(self._sync_external_state)
             date = str(data["date"])
             if self._state["date"] != date:
                 self._state = {"date": date, "sent": {}}

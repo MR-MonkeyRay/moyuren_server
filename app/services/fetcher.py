@@ -22,10 +22,14 @@ from app.services.instances import InstanceRouter
 _NEWS_STATIC_RAW_PATH = (
     "raw.githubusercontent.com/vikiboss/60s-static-host/main/static/60s/{date}.json"
 )
-_NEWS_STATIC_CDN_URLS = (
+_NEWS_STATIC_DIRECT_CDN_URLS = (
     "https://cdn.jsdmirror.com/gh/vikiboss/60s-static-host/static/60s/{date}.json",
     "https://60s-static.viki.moe/60s/{date}.json",
-    "https://raw.githubusercontent.com/vikiboss/60s-static-host/main/static/60s/{date}.json",
+)
+_NEWS_STATIC_GITHUB_RAW_URL = f"https://{_NEWS_STATIC_RAW_PATH}"
+_NEWS_STATIC_CDN_URLS = (
+    *_NEWS_STATIC_DIRECT_CDN_URLS,
+    _NEWS_STATIC_GITHUB_RAW_URL,
 )
 
 
@@ -141,13 +145,14 @@ class DataFetcher:
             按优先级排序的镜像地址；优先使用 CDN 直连，其次为 GitHub 代理前缀，最后为 GitHub 原始源。
         """
         date_str = target_date.isoformat()
-        urls = [url.format(date=date_str) for url in _NEWS_STATIC_CDN_URLS]
+        urls = [url.format(date=date_str) for url in _NEWS_STATIC_DIRECT_CDN_URLS]
         for prefix in self._ghproxy_urls:
             if not prefix.startswith(("http://", "https://")):
                 continue
             urls.append(
                 f"{prefix.rstrip('/')}/{_NEWS_STATIC_RAW_PATH.format(date=date_str)}"
             )
+        urls.append(_NEWS_STATIC_GITHUB_RAW_URL.format(date=date_str))
         return urls
 
     async def _fetch_static_with_client(
