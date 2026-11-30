@@ -170,7 +170,7 @@ curl -X POST http://127.0.0.1:8000/api/v1/ops/templates/preview \
 | `moyuren_notify_total` | `webhook`, `result=success\|failure\|skipped` | 各 Webhook 推送结果计数（重试不重复累加） |
 | `moyuren_instance_consecutive_failures` | `endpoint` | 公共实例（仅保留 `scheme://host[:port]`）当前连续失败次数 |
 | `moyuren_instance_cooling_down` | `endpoint` | 公共实例是否处于冷却降级期（`0` / `1`） |
-| `moyuren_build_info` | `version` | `version` 标签为应用版本号（如 `0.18.2`），指标值恒为 `1` |
+| `moyuren_build_info` | `version` | `version` 标签为应用版本号（如 `0.18.3`），指标值恒为 `1` |
 
 #### 错误响应与常见错误码
 业务异常统一返回 `{"error": {"code": "...", "message": "..."}}`；参数类型/范围校验失败返回 FastAPI 标准 `422 {"detail": [...]}`；未启用端点（`/metrics`、`/api/v1/feed.xml`）或不存在的路由/静态文件返回 `404 {"detail": "..."}`。
