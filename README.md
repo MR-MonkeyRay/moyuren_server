@@ -4,7 +4,9 @@
 
 在线体验：https://api.monkeyray.net/api/v1/moyuren
 
-![摸鱼日历预览](example/moyuren_example.jpg)
+| 杂志风格版（`template=moyuren`） | 棉花糖波普版（`template=moyuren_cute`） |
+| :---: | :---: |
+| <img src="example/moyuren_example.jpg" alt="杂志风格版摸鱼日历预览" width="380"> | <img src="example/moyuren_cute_example.jpg" alt="棉花糖波普版摸鱼日历预览" width="380"> |
 
 ## 核心特性与数据源
 
