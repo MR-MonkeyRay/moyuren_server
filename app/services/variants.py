@@ -75,7 +75,7 @@ def _save_rgb_atomic(
     format: Literal["jpeg", "webp"],
     config: TemplateRenderConfig,
 ) -> None:
-    """将无元数据的 RGB 图像原子落盘为指定格式的变体文件。"""
+    """将已清理元数据的 RGB 图像按目标格式编码、设置文件权限并原子落盘。"""
     temporary: Path | None = None
     try:
         with tempfile.NamedTemporaryFile(

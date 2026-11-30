@@ -166,11 +166,7 @@ class FunContentService:
 
 
 class CachedFunContentService(DailyCache[dict[str, str]]):
-    """带日级缓存的趣味内容服务。
-
-    继承 DailyCache，为 FunContentService 提供日级缓存能力。
-    缓存在每日零点自动过期，网络获取失败时返回过期缓存。
-    """
+    """按业务日期切日缓存的趣味内容服务，网络失败时自动回退旧缓存。"""
 
     def __init__(
         self,

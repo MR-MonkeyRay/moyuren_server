@@ -1,3 +1,6 @@
+# 浏览器渲染冒烟与端到端回归测试：
+# - render-e2e：每次 push / PR 必跑的离线确定性 Playwright 渲染门禁
+# - render-live-smoke：每日定时或手动触发的真实外部数据源出图巡检（允许外部源波动告警而不红灯阻断）
 name: Render Smoke Test
 
 on:
@@ -7,7 +10,7 @@ on:
     branches: [main, develop]
   workflow_dispatch:
   schedule:
-    - cron: '0 0 * * *'  # 每天 UTC 0:00
+    - cron: '0 0 * * *'  # 每天 UTC 00:00（北京时间 08:00）
 
 concurrency:
   group: render-smoke-${{ github.event_name }}-${{ github.ref }}

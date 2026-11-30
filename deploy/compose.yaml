@@ -2,41 +2,40 @@ services:
   moyuren-server:
     container_name: moyuren-server
     image: docker.io/monkeyray/moyuren-server:latest
-    init: true
-    shm_size: "256mb"
-    stop_grace_period: 35s
+    init: true               # 回收 Chromium 产生的孤儿/僵尸子进程
+    shm_size: "256mb"        # 增大共享内存，防止 Chromium 渲染长图时因 /dev/shm 默认 64MB 不足而崩溃
+    stop_grace_period: 35s   # 略大于应用内部 30s 优雅停机上限，留足时间排空在途渲染页
     ports:
       - "${SERVER_PORT:-8000}:${SERVER_PORT:-8000}"
     volumes:
       - ./cache:/app/cache
-      # 如需直接修改宿主机 config.yaml 生效，请取消下一行注释：
+      # 如需自定义数据源、渲染参数或开启 Webhook 通知，可取消下一行注释直接挂载宿主机配置文件：
       # - ./config.yaml:/app/config.yaml:ro
     environment:
-      # 时区配置（系统级，不属于 pydantic-settings）
+      # 容器系统时区（影响 Python local 时区与日志时间）
       TZ: Asia/Shanghai
 
-      # 服务配置（宿主机侧变量沿用原有名称）
+      # 基础网络与外部访问域名（可在仓库根目录 .env 中直接设置同名变量，无需带 MOYUREN_ 前缀）
       MOYUREN_SERVER_HOST: ${SERVER_HOST:-0.0.0.0}
       MOYUREN_SERVER_PORT: ${SERVER_PORT:-8000}
       MOYUREN_SERVER_BASE_DOMAIN: ${SERVER_BASE_DOMAIN:-http://127.0.0.1:8000}
 
-      # 调度器配置（mode 支持 hourly 或 daily；daily_times 需为 JSON 数组格式）
+      # 定时生成策略（hourly 每小时第 N 分钟触发；daily 按 JSON 数组中的时刻触发）
       MOYUREN_SCHEDULER_MODE: ${SCHEDULER_MODE:-hourly}
       MOYUREN_SCHEDULER_DAILY_TIMES: '${SCHEDULER_DAILY_TIMES:-["06:00"]}'
       MOYUREN_SCHEDULER_MINUTE_OF_HOUR: ${SCHEDULER_MINUTE_OF_HOUR:-0}
 
-      # 缓存配置
+      # 历史缓存保留天数
       MOYUREN_CACHE_RETAIN_DAYS: ${CACHE_RETAIN_DAYS:-30}
 
-      # Ops API 配置（密钥留空则禁用 Ops 端点，请求一律返回 401）
+      # 运维与模板预览接口密钥（留空时禁用全部 /api/v1/ops/* 接口）
       MOYUREN_OPS_API_KEY: ${OPS_API_KEY:-}
 
-      # 日志配置（默认置空仅输出到 stdout；设置 LOGGING_FILE 可启用文件日志）
+      # 日志配置（容器默认置空文件日志，直接通过 docker logs 查看标准输出）
       MOYUREN_LOGGING_LEVEL: ${LOGGING_LEVEL:-INFO}
       MOYUREN_LOGGING_FILE: ${LOGGING_FILE:-}
 
-      # 说明：data_sources 可通过 MOYUREN_DATA_SOURCES（JSON 数组）整体覆盖，
-      # 或取消上方 volumes 中 config.yaml 的挂载注释直接编辑配置文件。
+      # 其他任意配置项均可在此补充 MOYUREN_<配置组>_<字段名> 环境变量覆盖（详见 README 配置指南）
 
     restart: unless-stopped
 

@@ -58,6 +58,7 @@ _UNSAFE_HOST_SUFFIXES = (
     ".vcap.me",
     ".traefik.me",
 )
+# 按共享 AsyncClient 弱引用复用实例发现器，既避免多服务重复拉取 Markdown 列表，又不阻碍临时客户端 GC 回收
 _SHARED_PROVIDERS: "weakref.WeakKeyDictionary[httpx.AsyncClient, dict[tuple[Any, ...], PublicInstanceProvider]]" = (
     weakref.WeakKeyDictionary()
 )
@@ -297,6 +298,7 @@ class InstanceRouter:
             failure_threshold: 端点连续失败多少次后进入冷却。
             cooldown_sec: 端点冷却时长（秒）。
             http_client: 可选外部 HTTP 客户端，用于实例列表发现。
+            provider: 可选复用的公共实例发现器实例。
         """
         self._logger = logger
         self._instance_urls = list((instances.urls if instances else None) or [])

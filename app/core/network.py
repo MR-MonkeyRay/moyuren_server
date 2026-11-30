@@ -1,4 +1,4 @@
-"""出站 HTTP 与浏览器代理配置的网络工具。"""
+"""出站 HTTP/SOCKS5 代理校验、客户端工厂与日志 URL/密钥脱敏工具。"""
 
 import re
 from typing import Any
@@ -22,10 +22,10 @@ def _format_host_port(hostname: str, port: int | None) -> str:
 
 
 def normalize_proxy_url(value: str | None) -> str | None:
-    """归一化并校验可选的代理 URL。
+    """归一化并校验出站代理 URL。
 
-    支持 HTTP 与 SOCKS5 代理，允许通过 userinfo 提供认证凭据；
-    不接受 path/query/fragment，限制配置范围，便于审计。
+    仅接受无路径、无查询串的 http:// 与 socks5:// 地址（注：带账号密码的 socks5://
+    会在下游 playwright_proxy_config 中被拦截，因 Chromium 不支持 SOCKS5 认证）。
     """
     if value is None:
         return None
@@ -89,7 +89,7 @@ def safe_exception_for_log(
         parts.append("url=<redacted-url>" if sensitive_values else f"url={redact_url(str(request_url))}")
 
     message = str(exc).strip()
-    # Webhook 路径可能含 bot token，先移除完整 URL，避免凭据泄露。
+    # Webhook 路径可能内嵌 Bot Token：先抹除完整 URL，再按长度降序替换敏感串（防止短前缀先命中残留后缀）
     if sensitive_values:
         message = _URL_IN_TEXT_RE.sub("<redacted-url>", message)
         for value in sorted(filter(None, sensitive_values), key=len, reverse=True):

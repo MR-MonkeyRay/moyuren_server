@@ -1,3 +1,5 @@
+"""中国法定节假日与调休补班数据拉取、连续假期聚合及两级缓存服务。"""
+
 import asyncio
 import contextlib
 import json
@@ -101,6 +103,7 @@ def refresh_holidays_for_date(
         holidays: 缓存中的节假日条目列表。
         today: 当前业务日期。
         make_up_workdays: 已按 ``today`` 过滤后的未来/今日补班日期集合。
+        make_up_workday_names: 可选补班日期到所属节日名称的精确映射。
 
     Returns:
         对齐到 ``today`` 的节假日字典列表。
@@ -286,10 +289,13 @@ class HolidayService:
     async def fetch_holidays(
         self, target_date: date | None = None
     ) -> list[dict[str, Any]] | None:
-        """获取去年、今年和明年的节假日数据，合并处理后返回。
+        """拉取去年、今年和明年的节假日数据（跨年长假需合并相邻年份），聚合后返回。
+
+        Args:
+            target_date: 可选业务日期快照；未传时取当前业务日期。
 
         Returns:
-            至少一年获取成功时返回合并列表（可为空），全部失败时返回 None。
+            至少一年获取成功时返回合并后的假期列表（可为空），全部失败时返回 None。
         """
         self._target_date_override = target_date
         try:
@@ -581,13 +587,11 @@ class HolidayService:
 
 
 class CachedHolidayService(DailyCache[dict[str, Any]]):
-    """带日级缓存的节假日服务。
+    """带两级缓存的节假日服务。
 
-    原始年度数据仍保留在 cache/holidays/ 目录，
-    聚合后的节假日列表与补班日期缓存在 cache/holidays.json。
-
-    继承 DailyCache，为 HolidayService 提供日级缓存能力。
-    缓存在每日零点自动过期，网络获取失败时返回过期缓存。
+    原始年度数据保存在 ``raw_cache_dir``（如 ``cache/holidays/{year}.json``），
+    聚合后的节假日与补班列表按业务日期缓存在 ``cache_dir/holidays.json``，
+    并在读取旧缓存降级时自动按目标日期重算倒计时与补班状态。
     """
 
     def __init__(

@@ -24,22 +24,16 @@ T = TypeVar("T")
 
 
 class DailyCache(ABC, Generic[T]):
-    """日级缓存抽象基类。
+    """按业务日期切日的磁盘缓存基类，支持并发单飞刷新与旧缓存降级。
 
-    提供基于日期的缓存机制，缓存在每日零点自动过期。
-    子类需实现 fetch_fresh() 方法来获取新鲜数据。
-
-    缓存文件格式:
-    {
-        "date": "2026-02-05",
-        "data": { ... },
-        "fetched_at": 1738713600000
-    }
+    缓存文件结构为 ``{"date": "YYYY-MM-DD", "data": ..., "fetched_at": 1738713600000}``。
+    子类需实现 ``fetch_fresh()`` 拉取最新数据。
 
     Attributes:
-        namespace: 缓存命名空间（如 "news", "fun_content", "kfc"）
-        cache_dir: 缓存目录路径
-        logger: 日志记录器
+        namespace: 缓存命名空间（对应 ``{namespace}.json`` 文件名与监控指标标签）。
+        cache_dir: 缓存目录路径。
+        logger: 日志记录器。
+        last_outcome: 最近一次 ``get()`` 的结果状态（cache / fresh / stale / failed）。
     """
 
     def __init__(
@@ -74,11 +68,7 @@ class DailyCache(ABC, Generic[T]):
         record_source_fetch(self.namespace, outcome)
 
     def _get_cache_file(self) -> Path:
-        """获取缓存文件路径。
-
-        Returns:
-            缓存文件路径
-        """
+        """返回当前命名空间的 JSON 缓存文件路径。"""
         return self.cache_dir / f"{self.namespace}.json"
 
     def current_target_date(self) -> date:
@@ -99,11 +89,7 @@ class DailyCache(ABC, Generic[T]):
         return self.current_target_date().isoformat()
 
     def is_cache_valid(self) -> bool:
-        """检查缓存是否有效（未过期）。
-
-        Returns:
-            True 如果缓存存在且日期为今天，否则 False
-        """
+        """缓存文件存在且记录的 date 与当前 cache_key() 一致时返回 True。"""
         cache_file = self._get_cache_file()
         if not cache_file.exists():
             return False
@@ -134,11 +120,7 @@ class DailyCache(ABC, Generic[T]):
             return False
 
     def load_cache(self) -> T | None:
-        """从缓存文件加载数据。
-
-        Returns:
-            缓存的数据，如果加载失败返回 None
-        """
+        """读取缓存文件中的 data 字段；文件缺失或损坏时返回 None。"""
         cache_file = self._get_cache_file()
         if not cache_file.exists():
             return None
@@ -166,13 +148,7 @@ class DailyCache(ABC, Generic[T]):
             return None
 
     def save_cache(self, data: T) -> None:
-        """保存数据到缓存文件（原子写入）。
-
-        使用临时文件 + rename 实现原子写入，防止并发写入冲突。
-
-        Args:
-            data: 要缓存的数据
-        """
+        """通过同目录临时文件 + fsync + os.replace 原子写入缓存。"""
         cache_file = self._get_cache_file()
         tmp_path: str | None = None
 
@@ -183,7 +159,6 @@ class DailyCache(ABC, Generic[T]):
         }
 
         try:
-            # 使用临时文件实现原子写入
             with tempfile.NamedTemporaryFile(
                 mode="w",
                 encoding="utf-8",
@@ -196,7 +171,6 @@ class DailyCache(ABC, Generic[T]):
                 tmp_file.flush()
                 os.fsync(tmp_file.fileno())
 
-            # 原子性地替换目标文件
             set_output_permissions(tmp_path)
             os.replace(tmp_path, cache_file)
 
@@ -218,33 +192,20 @@ class DailyCache(ABC, Generic[T]):
 
     @abstractmethod
     async def fetch_fresh(self) -> T | None:
-        """从网络获取新鲜数据。
-
-        子类必须实现此方法。
-
-        Returns:
-            获取的数据，如果获取失败返回 None
-        """
+        """拉取最新业务数据（由子类实现），失败时返回 None。"""
         pass
 
     async def get(
         self, force_refresh: bool = False, *, target_date: date | None = None
     ) -> T | None:
-        """获取数据（主入口方法）。
-
-        逻辑:
-        1. 如果 force_refresh=False 且缓存有效，返回缓存数据
-        2. 否则调用 fetch_fresh() 获取新数据
-        3. 如果获取成功，保存到缓存并返回
-        4. 如果获取失败，尝试返回过期缓存（降级策略）
-        5. 都失败返回 None
+        """读取当日有效缓存；未命中或强制刷新时拉取新数据，失败则回退旧缓存。
 
         Args:
-            force_refresh: 是否强制刷新缓存
-            target_date: 可选的单次业务日期快照，避免跨午夜前后日期不一致
+            force_refresh: 是否跳过当日缓存直接拉取新数据。
+            target_date: 可选业务日期快照，保证同一次生成跨午夜不串日。
 
         Returns:
-            数据，如果获取失败返回 None
+            业务数据；拉新失败且无可用旧缓存时返回 None。
         """
         async with self._get_lock:
             self._active_target_date = target_date

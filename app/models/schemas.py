@@ -1,4 +1,4 @@
-"""用于请求和响应校验的 Pydantic 数据模型。"""
+"""API 请求/响应与每日持久化数据的 Pydantic 模型定义。"""
 
 import json
 import os
@@ -16,11 +16,13 @@ DAILY_DATA_SCHEMA_VERSION = 1
 
 
 class TemplatePreviewRequest(BaseModel):
-    """需鉴权的模板预览，使用缓存或确定性样例数据。"""
+    """模板预览请求体（仅读取本地缓存或内置样例，无线上副作用）。"""
 
-    template: str
-    date: str | None = None
-    data: Literal["cached", "sample"] = "cached"
+    template: str = Field(..., description="已发现的模板名称（如 moyuren）")
+    date: str | None = Field(None, description="预览目标日期（YYYY-MM-DD），省略时取业务时区今天")
+    data: Literal["cached", "sample"] = Field(
+        "cached", description="数据来源：cached（优先读本地磁盘日缓存）或 sample（纯内置确定性样例）"
+    )
 
     @field_validator("date")
     @classmethod
@@ -32,24 +34,24 @@ class TemplatePreviewRequest(BaseModel):
 
 
 class TemplateListItemResponse(BaseModel):
-    """公开的模板元数据，含可选的 HTML 描述。"""
+    """单个可用模板的公开信息。"""
 
-    name: str
-    description: str | None = None
-    image: str | None = None
-    show_daily_english: bool = True
-    show_news: bool = True
+    name: str = Field(..., description="模板名称")
+    description: str | None = Field(None, description="模板 HTML meta 中声明的描述")
+    image: str | None = Field(None, description="当日已生成的该模板原图完整 URL，未生成时为 null")
+    show_daily_english: bool = Field(True, description="模板是否展示每日英语模块")
+    show_news: bool = Field(True, description="模板是否展示每日新闻模块")
 
 
 def _validate_image_filename(filename: str) -> str:
-    """要求文件名不越出图片目录。"""
+    """校验图片文件名非空且不含路径分隔符、.. 或空字节。"""
     if not filename.strip() or any(part in filename for part in ("/", "\\", "..", "\x00")):
         raise ValueError("images must contain non-empty filenames without path separators or '..'")
     return filename
 
 
 class ImageVariant(BaseModel):
-    """与渲染后的 JPEG 一同存储的图片变体。"""
+    """持久化在每日 JSON 中的图片变体文件记录。"""
 
     filename: str
     format: Literal["jpeg", "webp"]
@@ -63,11 +65,11 @@ class ImageVariant(BaseModel):
 
 
 class ImageVariantResponse(BaseModel):
-    """公开的图片变体元数据，包含图片的绝对 URL。"""
+    """API 返回的单个图片变体信息。"""
 
-    image: str
-    format: Literal["jpeg", "webp"]
-    width: int
+    image: str = Field(..., description="该规格变体图片的完整访问 URL")
+    format: Literal["jpeg", "webp"] = Field(..., description="图片编码格式")
+    width: int = Field(..., description="图片实际像素宽度")
 
 
 class MoyurenImageResponse(BaseModel):
@@ -77,7 +79,9 @@ class MoyurenImageResponse(BaseModel):
     updated: str = Field(..., description="生成时间（例如 2025/01/13 07:22:32）")
     updated_at: int = Field(..., description="生成时间的毫秒时间戳（13 位）")
     image: str = Field(..., description="图片文件的完整 URL")
-    variants: list[ImageVariantResponse] = Field(default_factory=list)
+    variants: list[ImageVariantResponse] = Field(
+        default_factory=list, description="可用的多格式/多尺寸图片变体列表"
+    )
 
 
 class FunContentSchema(BaseModel):
@@ -89,7 +93,7 @@ class FunContentSchema(BaseModel):
 
 
 class DailyDataFile(BaseModel):
-    """带版本的日级缓存数据，无损保留可选的来源数据。"""
+    """每日落盘 JSON（cache/data/YYYY-MM-DD.json）结构模型，兼容读取旧版文件字段。"""
 
     model_config = ConfigDict(extra="allow")
 
@@ -139,7 +143,7 @@ class DailyDataFile(BaseModel):
 
     @classmethod
     def load(cls, path: Path) -> Self:
-        """读取并校验日级缓存文件，出错时报告存储异常。"""
+        """读取并校验每日数据 JSON 文件，读取或结构校验失败时抛出 StorageError。"""
         try:
             return cls.model_validate_json(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeError, ValidationError) as exc:
@@ -155,7 +159,7 @@ class DailyDataFile(BaseModel):
         return json.dumps(data, ensure_ascii=False, indent=2)
 
     def save_atomic(self, path: Path) -> None:
-        """写入 UTF-8 临时文件，并原子替换日级缓存。"""
+        """经同目录临时文件 + fsync + os.replace 原子写入每日数据 JSON。"""
         tmp_path: Path | None = None
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -310,7 +314,9 @@ class MoyurenDetailResponse(BaseModel):
     updated: str = Field(..., description="生成时间（例如 2025/01/13 07:22:32）")
     updated_at: int = Field(..., description="生成时间的毫秒时间戳（13 位）")
     image: str = Field(..., description="图片文件的完整 URL")
-    variants: list[ImageVariantResponse] = Field(default_factory=list)
+    variants: list[ImageVariantResponse] = Field(
+        default_factory=list, description="可用的多格式/多尺寸图片变体列表"
+    )
     weekday: str = Field(..., description="中文星期（例如 星期日）")
     lunar_date: str = Field(..., description="农历日期")
     fun_content: FunContentSchema | None = Field(None, description="趣味内容（笑话、一言等）")

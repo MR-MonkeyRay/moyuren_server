@@ -135,10 +135,11 @@ def cached_raw_data(
     now: datetime,
     logger: logging.Logger,
 ) -> dict[str, Any]:
-    """用日级缓存文件覆盖样例数据，组装预览数据；缺失来源保留样例。
+    """优先复用本地磁盘日缓存覆盖离线样例，缺失、损坏或日期不匹配时保留样例数据。
 
-    这里刻意只调用 ``load_cache``：绝不触发服务的 ``get``/抓取方法，
-    不更新缓存文件，也不读取股票服务的进程内缓存。
+    全程只读磁盘缓存，绝不触发网络抓取、不改写缓存文件，也不读取股票内存缓存：
+    新闻缓存仅在记录日期与预览日一致时按键合并；节假日优先按预览日重算倒计时；
+    其余日级缓存直接复用最近一次落盘值。
     """
     result = sample_raw_data(now)
     target_date_iso = now.date().isoformat()

@@ -1,3 +1,5 @@
+# 静态站点定时发布工作流：每 30 分钟基于 main 分支镜像运行 publish_static.py，
+# 将最新日历图片与数据归档推送到静态托管仓库（Cloudflare Pages），并按 KEEP_DAYS 裁剪旧日期目录。
 name: Publish Static Artifacts
 
 on:
@@ -35,25 +37,25 @@ jobs:
           echo "  STATIC_BASE_URL: ${STATIC_BASE_URL}"
           echo "::endgroup::"
 
-          # KEEP_DAYS 必须为正整数
+          # KEEP_DAYS 须为正整数（保留最近 N 个日期目录）
           if [[ ! "${KEEP_DAYS}" =~ ^[1-9][0-9]*$ ]]; then
             echo "::error::KEEP_DAYS must be a positive integer, got '${KEEP_DAYS}'"
             exit 1
           fi
 
-          # STATIC_BASE_URL 必须为合法 https URL（host 非空、不含空格）
+          # STATIC_BASE_URL 须为合法 https 地址且不含空白字符
           if [[ ! "${STATIC_BASE_URL}" =~ ^https://[^/?#[:space:]]+([/?#][^[:space:]]*)?$ ]]; then
             echo "::error::STATIC_BASE_URL must be a valid https:// URL, got '${STATIC_BASE_URL}'"
             exit 1
           fi
 
-          # PAGES_REPO 必须为 owner/repo 格式（不带 .git 后缀）
+          # PAGES_REPO 须为 owner/repo 格式（不带 .git 后缀）
           if [[ ! "${PAGES_REPO}" =~ ^[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+$ ]] || [[ "${PAGES_REPO}" == *.git ]]; then
             echo "::error::PAGES_REPO must match 'owner/repo' format (without .git suffix), got '${PAGES_REPO}'"
             exit 1
           fi
 
-          # PAGES_BRANCH 必须为合法 Git ref（不含空格、..、~、^、:、?、*、[、\）
+          # PAGES_BRANCH 须为合法 Git 分支名
           if [[ -z "${PAGES_BRANCH}" ]] || [[ "${PAGES_BRANCH}" =~ [[:space:]\~\^:\?\*\[\\] ]] || [[ "${PAGES_BRANCH}" == *..* ]]; then
             echo "::error::PAGES_BRANCH contains invalid Git ref characters, got '${PAGES_BRANCH}'"
             exit 1
@@ -74,6 +76,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # 优先拉取与当前 main 提交匹配的镜像，尚未构建完时回退 :latest 并挂载当前工作区代码保证代码版本一致
       - name: Generate artifacts
         shell: bash
         run: |
@@ -121,33 +124,27 @@ jobs:
           set -euo pipefail
           DATE="$(jq -r '.date' output/latest.json)"
 
-          # 校验 DATE 格式
           if [[ ! "${DATE}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
             echo "❌ Invalid date format: ${DATE}"
             exit 1
           fi
 
-          # 浅克隆 pages 仓库
           git clone --depth=1 --branch "${PAGES_BRANCH}" \
             "https://x-access-token:${PAGES_TOKEN}@github.com/${PAGES_REPO}.git" pages
 
-          # 复制产物
           mkdir -p "pages/${DATE}"
           cp -f output/"${DATE}"/* "pages/${DATE}/"
           cp -f output/latest.* pages/
 
-          # 更新 history.json（按日期倒序，保留 KEEP_DAYS 天）
           cd pages
 
-          # 清理过期日期目录（保留最近 KEEP_DAYS 个）
+          # 按日期目录名倒序仅保留最近 KEEP_DAYS 个归档目录，并重新生成 history.json
           find . -maxdepth 1 -mindepth 1 -type d -name '20??-??-??' -printf '%f\n' \
             | sort -r | tail -n +$((KEEP_DAYS + 1)) | xargs -r rm -rf
 
-          # 重新生成 history.json
           find . -maxdepth 1 -mindepth 1 -type d -name '20??-??-??' -printf '%f\n' \
             | sort -r | jq -Rsc 'split("\n") | map(select(length > 0))' > history.json
 
-          # 提交并推送
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add -A

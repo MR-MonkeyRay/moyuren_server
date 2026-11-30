@@ -29,8 +29,8 @@ logger = logging.getLogger(__name__)
 
 # 时区缩写映射表（映射到 UTC 偏移）
 _TIMEZONE_ABBR_MAP: dict[str, timedelta] = {
-    # 中国时区（本项目默认）
-    "CST": timedelta(hours=8),  # 中国标准时间
+    # CST 与美国中部标准时间（UTC-6）重名，本项目面向中文数据源，固定按中国标准时间（UTC+8）解析
+    "CST": timedelta(hours=8),
     "CCT": timedelta(hours=8),  # 中国沿海时间
     "BJT": timedelta(hours=8),  # 北京时间
     # UTC 变体
@@ -125,7 +125,7 @@ def normalize_datetime(value: str, default_tz: timezone | None = None) -> str | 
                     tz_offset = _TIMEZONE_ABBR_MAP[abbr]
                     clean_value = value[: abbr_match.start()].strip()
 
-    # 尝试解析清理后的时间字符串
+    # 按常见程度依次匹配清理后的日期时间格式
     datetime_patterns = [
         "%Y-%m-%d %H:%M:%S",
         "%Y-%m-%d %H:%M",
@@ -133,13 +133,12 @@ def normalize_datetime(value: str, default_tz: timezone | None = None) -> str | 
         "%Y-%m-%dT%H:%M",
         "%Y/%m/%d %H:%M:%S",
         "%Y/%m/%d %H:%M",
-        # 增加更多常见格式
-        "%Y-%m-%d %H:%M:%S.%f",  # 带毫秒
-        "%Y/%m/%d %H:%M:%S.%f",  # 带毫秒（斜杠分隔）
-        "%Y%m%d %H:%M:%S",  # 无分隔符日期
-        "%Y%m%d%H%M%S",  # 完全无分隔符
-        "%d/%m/%Y %H:%M:%S",  # 日/月/年格式
-        "%d-%m-%Y %H:%M:%S",  # 日-月-年格式
+        "%Y-%m-%d %H:%M:%S.%f",
+        "%Y/%m/%d %H:%M:%S.%f",
+        "%Y%m%d %H:%M:%S",
+        "%Y%m%d%H%M%S",
+        "%d/%m/%Y %H:%M:%S",
+        "%d-%m-%Y %H:%M:%S",
     ]
 
     for pattern in datetime_patterns:
@@ -197,7 +196,7 @@ class DomainDataAggregator:
 
     @staticmethod
     def _truncate(value: str, limit: int) -> str:
-        """截断文本，省略号也计入配置的长度限制。"""
+        """按最大字符数截断文本（要求 limit >= 1，省略号计入总长度）。"""
         if len(value) <= limit:
             return value
         if limit == 1:
@@ -220,8 +219,7 @@ class DomainDataAggregator:
         """将原始 API 数据聚合为领域数据。
 
         Args:
-            raw_data: 端点名称到所获取数据的映射字典。
-                      值可为字典、列表或 None，具体取决于端点。
+            raw_data: 上游数据源与状态汇总字典（含各接口数据、补班列表及 stale_sources）。
             now: 本次生成可选的业务时间快照。
 
         Returns:
@@ -299,7 +297,7 @@ class DomainDataAggregator:
         return None
 
     def _compute_daily_english(self, raw_data: dict[str, Any]) -> dict[str, Any] | None:
-        """复制每日英语数据，并限制外部文本字段的长度。"""
+        """复制每日英语数据，截断中英文释义并将柯林斯星级规范化为 1–5 的整数（非法值置 None）。"""
         daily_english = raw_data.get("daily_english")
         if not isinstance(daily_english, dict):
             return None
@@ -344,7 +342,7 @@ class DomainDataAggregator:
         raw_data: dict[str, Any],
         festivals: dict[str, str | None],
     ) -> dict[str, str | None]:
-        """使用同一业务日期，依次选择法定休假、当日节日、春节期间和节气季节。"""
+        """按优先级选择主题：法定休假区间 > 当日农/公历节日 > 除夕至元宵春节期 > 当前节气季节 > default。"""
         default: dict[str, str | None] = {"name": "default", "source": None, "kind": "default"}
         if not self._themes.enabled:
             return default
@@ -396,13 +394,14 @@ class DomainDataAggregator:
     def _compute_date(
         self, now: datetime, festivals: dict[str, str | None] | None = None
     ) -> dict[str, Any]:
-        """计算日期信息，包括农历数据。
+        """计算公历、农历、生肖、星座、月相与节日信息。
 
         Args:
             now: 业务时区的当前日期时间。
+            festivals: 可选预计算的当日节日字典；传入时直接复用，避免重复调用日历库。
 
         Returns:
-            同时包含公历和农历数据的日期信息字典。
+            包含公历与农历详情的日期字典。
         """
         weekday = now.weekday()
         today = now.date()
@@ -490,6 +489,7 @@ class DomainDataAggregator:
                     return True, self._truncate_holiday_name(name)
             if target.isoformat() in make_up_workdays:
                 return False, None
+            # holiday-cn 已返回列表但未命中具体区间/补班时（如跨年边界），交由 tyme4py 内置法定假规则兜底
             if isinstance(raw_holidays, list):
                 is_off, name = CalendarService.get_day_off_status(target)
                 return is_off, self._truncate_holiday_name(name)
@@ -524,6 +524,7 @@ class DomainDataAggregator:
         end = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
         if now >= end:
             return {"done": True}
+        # 向上取整到分钟，避免距下班不足 60 秒时提前显示 0 小时 0 分而与已下班状态混淆
         minutes_left = math.ceil((end - now).total_seconds() / 60)
         return {
             "hours": minutes_left // 60,
@@ -561,15 +562,7 @@ class DomainDataAggregator:
         year_end = year_start.replace(year=now.year + 1)
 
         def _calc_progress(start: datetime, end: datetime) -> float:
-            """计算当前时间在指定时间段内的进度百分比。
-
-            Args:
-                start: 时间段起点。
-                end: 时间段终点。
-
-            Returns:
-                0.0 到 100.0 之间、保留两位小数的进度值；无效时间段返回 0.0。
-            """
+            """计算 now_ts 落在 [start, end] 区间内的百分比（保留两位小数并钳位到 0~100）。"""
             start_ts = start.timestamp()
             end_ts = end.timestamp()
             total = end_ts - start_ts
@@ -607,7 +600,7 @@ class DomainDataAggregator:
         """
         yi_ji = CalendarService.get_yi_ji(now.date())
 
-        # 优先使用 CalendarService 数据，不可用时回退到默认值
+        # 宜、忌各自独立取值：黄历非空时最多取前 4 项，为空时回退默认摸鱼文案前 2 项
         yi = yi_ji["yi"][:4] if yi_ji["yi"] else self._DEFAULT_GUIDE_YI[:2]
         ji = yi_ji["ji"][:4] if yi_ji["ji"] else self._DEFAULT_GUIDE_JI[:2]
 
@@ -648,14 +641,7 @@ class DomainDataAggregator:
         }
 
     def _compute_news_list(self, raw_data: dict[str, Any]) -> list[dict[str, Any]]:
-        """提取或生成新闻列表。
-
-        Args:
-            raw_data: 原始 API 数据字典。
-
-        Returns:
-            新闻条目列表。
-        """
+        """提取新闻列表并按条数与单条字数上限截断；结构缺失时返回默认摸鱼新闻。"""
         news_data = raw_data.get("news")
         # 获取器已将主源、公共实例和镜像响应统一为此封装结构。
         if isinstance(news_data, dict):
@@ -673,14 +659,7 @@ class DomainDataAggregator:
         return self._default_news()
 
     def _compute_news_meta(self, raw_data: dict[str, Any]) -> dict[str, Any]:
-        """提取新闻 API 元数据。
-
-        Args:
-            raw_data: 原始 API 数据字典。
-
-        Returns:
-            新闻元数据字典。
-        """
+        """提取新闻日期、RFC3339 更新时间与毫秒时间戳，缺失时返回空字典。"""
         news_data = raw_data.get("news")
         if isinstance(news_data, dict):
             data = news_data.get("data")
@@ -734,14 +713,7 @@ class TemplateAdapter:
         self._text_limits = text_limits or TextLimitsConfig()
 
     def adapt(self, domain_data: dict[str, Any]) -> dict[str, Any]:
-        """将领域数据适配为模板渲染数据。
-
-        Args:
-            domain_data: DomainDataAggregator 产出的领域数据。
-
-        Returns:
-            已补齐默认值的适配数据。
-        """
+        """补齐模板必需的默认字段，并对周/月/年进度百分比做有限数校验与 [0, 100] 钳位。"""
         data = dict(domain_data)
 
         if not data.get("history"):
@@ -774,6 +746,7 @@ class TemplateAdapter:
                 normalized = 100.0
             data[key] = normalized
 
+        # 正常流程已由 aggregate() 算好 is_fallback_mode；此处仅为外部直接构造 domain_data 时的兜底推断
         if "is_fallback_mode" not in data:
             news_list = data.get("news_list") or []
             history = data.get("history") or {}

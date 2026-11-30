@@ -10,7 +10,7 @@ from app.core.network import playwright_proxy_config, redact_url, safe_exception
 
 logger = logging.getLogger(__name__)
 
-# 关闭超时（秒）
+# 优雅关闭等待上限、活跃页轮询间隔与单次关闭操作超时（秒）
 _SHUTDOWN_TIMEOUT = 30.0
 _SHUTDOWN_POLL_INTERVAL = 0.1
 _CLOSE_OP_TIMEOUT = 5.0
@@ -47,7 +47,11 @@ class BrowserManager:
         )
 
     def configure(self, logger_instance: logging.Logger, proxy_url: str | None = None) -> None:
-        """配置浏览器管理器的 logger 与可选代理。"""
+        """配置日志记录器与可选出站代理（须在浏览器启动前指定代理）。
+
+        Raises:
+            RuntimeError: 浏览器启动后尝试修改代理地址时抛出。
+        """
         if self._browser is not None and proxy_url != self._proxy_url:
             raise RuntimeError("Cannot change browser proxy after browser launch")
         self._logger = logger_instance

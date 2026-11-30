@@ -1,4 +1,4 @@
-"""模板发现、渲染参数、主题、文本限制与发薪日配置子模块。"""
+"""模板渲染、主题切换、文本截断与发薪日配置模型。"""
 
 import re
 from typing import Literal
@@ -21,24 +21,14 @@ class ViewportConfig(BaseModel):
     @field_validator("width", "height")
     @classmethod
     def validate_positive(cls, value: int) -> int:
-        """校验视口尺寸为正数.
-
-        Args:
-            value: 视口宽度或高度.
-
-        Returns:
-            通过校验的尺寸值.
-
-        Raises:
-            ValueError: 尺寸小于等于 0 时抛出.
-        """
+        """要求视口宽高均为正整数。"""
         if value <= 0:
             raise ValueError("must be positive")
         return value
 
 
 class TextLimitsConfig(BaseModel):
-    """渲染和数据持久化前应用的外部文本长度限制。"""
+    """渲染与每日 JSON 落盘共用的外部文本长度上限（截断省略号计入长度）。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -137,7 +127,8 @@ class TemplateRenderConfig(BaseModel):
     @field_validator("output_widths", mode="before")
     @classmethod
     def validate_output_widths(cls, value: object) -> object:
-        """额外宽度使用最终图片的绝对像素，禁止重复和非正整数。"""
+        """校验额外输出宽度（最终像素值）：须为不重复的正整数列表。"""
+        # 用 type(width) is not int 排除 bool（Python 中 bool 是 int 子类）
         if not isinstance(value, list) or any(type(width) is not int or width <= 0 for width in value):
             raise ValueError("output_widths must contain positive integers")
         if len(value) != len(set(value)):
@@ -155,23 +146,13 @@ class TemplateRenderConfig(BaseModel):
     @field_validator("allowed_resource_hosts")
     @classmethod
     def validate_allowed_resource_hosts(cls, value: list[str]) -> list[str]:
-        """校验渲染资源白名单，裸主机名同时允许其子域名。"""
+        """校验并归一化白名单裸域名（不支持 *. 通配符；渲染时自动放行该域名及其子域名）。"""
         return [_normalize_hostname(hostname) for hostname in value]
 
     @field_validator("device_scale_factor")
     @classmethod
     def validate_scale_positive(cls, value: int) -> int:
-        """校验渲染设备缩放因子为正数.
-
-        Args:
-            value: 设备缩放因子.
-
-        Returns:
-            通过校验的缩放因子.
-
-        Raises:
-            ValueError: 缩放因子小于等于 0 时抛出.
-        """
+        """要求设备缩放因子为正整数。"""
         if value <= 0:
             raise ValueError("must be positive")
         return value
@@ -179,17 +160,7 @@ class TemplateRenderConfig(BaseModel):
     @field_validator("jpeg_quality")
     @classmethod
     def validate_jpeg_quality(cls, value: int) -> int:
-        """校验全局 JPEG 质量.
-
-        Args:
-            value: JPEG 质量值.
-
-        Returns:
-            通过校验的 JPEG 质量值.
-
-        Raises:
-            ValueError: 质量值不在 1 到 100 范围内时抛出.
-        """
+        """要求全局 JPEG 质量在 1–100 之间。"""
         if value <= 0 or value > 100:
             raise ValueError("jpeg_quality must be between 1 and 100")
         return value
@@ -197,17 +168,7 @@ class TemplateRenderConfig(BaseModel):
     @field_validator("remote_resource_cache_ttl_sec")
     @classmethod
     def validate_remote_resource_cache_ttl(cls, value: int) -> int:
-        """校验远程资源缓存 TTL.
-
-        Args:
-            value: 远程资源缓存有效期秒数.
-
-        Returns:
-            通过校验的 TTL 秒数.
-
-        Raises:
-            ValueError: TTL 小于等于 0 或超过一年时抛出.
-        """
+        """要求远程资源缓存 TTL 在 1 秒至 1 年（31536000 秒）之间。"""
         if value <= 0:
             raise ValueError("remote_resource_cache_ttl_sec must be positive")
         if value > 365 * 24 * 60 * 60:
@@ -219,17 +180,7 @@ class TemplateRenderConfig(BaseModel):
     @field_validator("remote_resource_timeout_sec")
     @classmethod
     def validate_remote_resource_timeout(cls, value: float) -> float:
-        """校验远程资源请求超时时间.
-
-        Args:
-            value: 超时时间秒数.
-
-        Returns:
-            通过校验的超时时间.
-
-        Raises:
-            ValueError: 超时时间小于等于 0 或超过 60 秒时抛出.
-        """
+        """要求远程资源请求超时在 (0, 60] 秒之间。"""
         if value <= 0:
             raise ValueError("remote_resource_timeout_sec must be positive")
         if value > 60.0:
@@ -239,7 +190,7 @@ class TemplateRenderConfig(BaseModel):
     @field_validator("page_load_timeout_sec", "font_ready_timeout_sec")
     @classmethod
     def validate_render_timeout(cls, value: float, info: ValidationInfo) -> float:
-        """校验浏览器渲染等待超时时间."""
+        """要求页面加载与字体等待超时均在 (0, 60] 秒之间。"""
         field_name = info.field_name
         if value <= 0:
             raise ValueError(f"{field_name} must be positive")
@@ -250,17 +201,7 @@ class TemplateRenderConfig(BaseModel):
     @field_validator("remote_resource_max_size_kb")
     @classmethod
     def validate_remote_resource_max_size(cls, value: int) -> int:
-        """校验远程资源最大体积.
-
-        Args:
-            value: 最大体积, 单位 KB.
-
-        Returns:
-            通过校验的最大体积.
-
-        Raises:
-            ValueError: 体积不在 1 到 51200 KB 范围内时抛出.
-        """
+        """要求单个远程资源体积上限在 1–51200 KB（50 MB）之间。"""
         if value <= 0 or value > 51200:
             raise ValueError(
                 "remote_resource_max_size_kb must be between 1 and 51200 (50MB)"
@@ -287,17 +228,7 @@ class TemplateItemConfig(BaseModel):
     @field_validator("name")
     @classmethod
     def validate_name(cls, value: str) -> str:
-        """校验模板名称.
-
-        Args:
-            value: 模板名称.
-
-        Returns:
-            通过校验的模板名称.
-
-        Raises:
-            ValueError: 名称为空或包含非法字符时抛出.
-        """
+        """要求模板名非空，且仅含字母、数字、下划线或连字符。"""
         if not value:
             raise ValueError("name cannot be empty")
         if not _TEMPLATE_NAME_PATTERN.match(value):
@@ -309,17 +240,7 @@ class TemplateItemConfig(BaseModel):
     @field_validator("path")
     @classmethod
     def validate_path(cls, value: str) -> str:
-        """校验模板路径非空.
-
-        Args:
-            value: 模板文件路径.
-
-        Returns:
-            原始模板路径.
-
-        Raises:
-            ValueError: 路径为空时抛出.
-        """
+        """要求模板文件路径非空。"""
         if not value:
             raise ValueError("path cannot be empty")
         return value
@@ -327,17 +248,7 @@ class TemplateItemConfig(BaseModel):
     @field_validator("jpeg_quality")
     @classmethod
     def validate_jpeg_quality(cls, value: int | None) -> int | None:
-        """校验单个模板的 JPEG 质量覆盖值.
-
-        Args:
-            value: 模板级 JPEG 质量值, 未设置时为 None.
-
-        Returns:
-            原始质量值或 None.
-
-        Raises:
-            ValueError: 质量值不在 1 到 100 范围内时抛出.
-        """
+        """要求模板级 JPEG 质量覆盖值（非 None 时）在 1–100 之间。"""
         if value is None:
             return value
         if value <= 0 or value > 100:
@@ -355,6 +266,7 @@ class TemplatesConfig(BaseModel):
     hot_reload: bool = True
     hot_reload_interval_sec: float = Field(default=5.0, gt=0, allow_inf_nan=False)
     config: TemplateRenderConfig = Field(default_factory=TemplateRenderConfig)
+    # 运行期由 TemplateDiscovery 扫描目录填充，序列化导出配置时排除
     items: list[TemplateItemConfig] = Field(default_factory=list, exclude=True)
 
     @field_validator("items")
@@ -362,33 +274,17 @@ class TemplatesConfig(BaseModel):
     def validate_items(
         cls, value: list[TemplateItemConfig]
     ) -> list[TemplateItemConfig]:
-        """校验模板配置项名称唯一.
-
-        Args:
-            value: 模板配置项列表.
-
-        Returns:
-            原始模板配置项列表.
-
-        Raises:
-            ValueError: 存在重复模板名称时抛出.
-        """
+        """要求模板名称不重复。"""
         names = [item.name for item in value]
         if len(set(names)) != len(names):
             raise ValueError("template names must be unique")
         return value
 
     def get_template(self, name: str | None = None) -> TemplateItemConfig:
-        """按名称获取模板配置.
-
-        Args:
-            name: 指定模板名称. 未提供时使用 default, 再退回第一个模板.
-
-        Returns:
-            匹配到的模板配置项.
+        """按名称查找模板配置；未传 name 时依次回退至 default 和首个模板。
 
         Raises:
-            ValueError: 模板列表为空或目标模板不存在时抛出.
+            ValueError: items 为空或目标模板不存在。
         """
         if not self.items:
             raise ValueError("templates.items cannot be empty")

@@ -1,5 +1,5 @@
-# 使用独立显示名称 CI Pipeline，避免触发默认分支旧版 workflow_run(workflows: ["CI"]) 造成重复构建失败；
-# 镜像构建已由本工作流通过 workflow_call 直接调用 docker-publish.yml，手动发布校验按文件名 ci.yml 查询。
+# 主持续集成流水线：执行代码规范、类型检查、单元测试、增量覆盖率与密钥扫描；
+# push 到 main / develop 且检查全部通过后，通过 workflow_call 调用 docker-publish.yml 构建并发布多架构镜像。
 name: CI Pipeline
 
 on:
@@ -10,6 +10,7 @@ on:
 
 concurrency:
   group: ci-${{ github.event_name }}-${{ github.ref }}
+  # PR 与功能分支新提交自动取消旧任务；main / develop 排队完整跑完，确保不中断镜像发布
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.ref != 'refs/heads/main' && github.ref != 'refs/heads/develop') }}
 
 permissions:
@@ -80,6 +81,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # 直接下载校验 SHA-256 的 gitleaks 静态二进制，避免第三方 Action 的商业 License 限制
       - name: Install and run gitleaks CLI
         env:
           GITLEAKS_VERSION: 8.30.1

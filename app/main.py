@@ -45,7 +45,7 @@ from app.services.generator import generate_and_save_image
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """启动与停止应用服务。"""
+    """管理应用生命周期：加载配置、挂载静态目录、启动定时调度与后台预热，并在停机时按序回收资源。"""
     app.state.startup_state = "starting"
     app.state.startup_started_at = datetime.now(timezone.utc)
     app.state.startup_completed_at = None
@@ -70,6 +70,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     (cache_dir / "holidays").mkdir(parents=True, exist_ok=True)
     if config.logging.file.strip():
         Path(config.logging.file).parent.mkdir(parents=True, exist_ok=True)
+    # app 为模块级单例，多次进出 lifespan（如测试切换 cache_dir）需先卸除旧 /static 挂载
     app.router.routes[:] = [
         route
         for route in app.router.routes
@@ -123,7 +124,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     logger.info("Scheduler started")
 
     async def startup() -> None:
-        """预热日级缓存，再校验并补建当天图片缓存。"""
+        """后台预热日级数据源缓存，再校验或补生当日数据与图片。"""
         try:
             await warmup_daily_cache(services, config, logger)
             await ensure_today_data(app)
@@ -141,6 +142,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         finally:
             app.state.startup_completed_at = datetime.now(timezone.utc)
 
+    # 放入后台执行以尽快开放端口响应 /healthz；冷启动完成前由 /readyz 返回 503 拦截业务流量
     app.state.startup_task = asyncio.create_task(startup())
 
     async def browser_warmup() -> None:
@@ -221,7 +223,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 
 async def app_error_handler(request: Request, exc: Exception) -> JSONResponse:
-    """以标准 API 错误响应处理应用异常。"""
+    """将 AppError 业务异常转换为标准 JSON 错误响应。"""
     if not isinstance(exc, AppError):
         raise exc
     return JSONResponse(
@@ -232,7 +234,7 @@ async def app_error_handler(request: Request, exc: Exception) -> JSONResponse:
 
 
 async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
-    """兜底未捕获异常，记录脱敏日志并返回标准结构化 500 JSON。"""
+    """捕获未处理异常，记录脱敏日志并返回 500 标准错误响应。"""
     logger = getattr(request.app.state, "logger", None) or logging.getLogger("moyuren")
     proxy_url = getattr(
         getattr(getattr(request.app.state, "config", None), "network", None),
@@ -262,18 +264,18 @@ app.add_exception_handler(AppError, app_error_handler)
 app.add_exception_handler(Exception, unhandled_exception_handler)
 
 
-@app.api_route("/healthz", methods=["GET", "HEAD"])
+@app.api_route("/healthz", methods=["GET", "HEAD"], summary="存活检查")
 async def healthz() -> JSONResponse:
-    """返回存活检查状态。"""
+    """存活探针，固定返回 200 ok。"""
     return JSONResponse(
         content={"status": "ok"},
         headers={"Cache-Control": "no-store"},
     )
 
 
-@app.api_route("/readyz", methods=["GET", "HEAD"])
+@app.api_route("/readyz", methods=["GET", "HEAD"], summary="就绪检查")
 async def readyz(request: Request) -> JSONResponse:
-    """检查服务是否可处理请求。"""
+    """就绪探针：冷启动未完成或缓存目录不可用时返回 503 not_ready；其余返回 200（全就绪为 ready，缺当日数据或浏览器未就绪为 degraded）。"""
     config = getattr(request.app.state, "config", None)
     startup_state = getattr(request.app.state, "startup_state", "starting")
     manager = getattr(request.app.state, "browser_manager", None)
@@ -294,6 +296,7 @@ async def readyz(request: Request) -> JSONResponse:
         except Exception:  # nosec B110 - 检查失败时 readyz 各项保持 False
             pass
 
+    # 启动任务结束后即使预热失败也返回 200 degraded，避免外部数据源波动导致探针摘除实例，后续请求仍可按需生成自愈
     can_serve = checks["config"] and checks["cache_dir"] and startup_state != "starting"
     status = "ready" if checks["today_data"] and checks["browser"] else "degraded"
     return JSONResponse(

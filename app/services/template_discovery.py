@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 # 合法模板文件名模式
 _TEMPLATE_FILENAME_PATTERN = re.compile(r"^[A-Za-z0-9_-]+\.html$")
 
-_READ_LIMIT = 16384  # 读取文件前 16KB
+_READ_LIMIT = 16384  # 仅读取模板前 16,384 个字符，避免解析完整大文件
 
 
 class _MetaParser(HTMLParser):
@@ -84,17 +84,20 @@ class TemplateDiscovery:
         *,
         strict: bool = False,
     ) -> list[TemplateItemConfig]:
-        """扫描目录，返回按文件名排序的模板配置列表。
+        """扫描模板目录并解析各 HTML 的 meta 配置。
 
         Args:
-            templates_dir: 模板目录路径
-            global_config: 全局渲染配置（作为 fallback）
+            templates_dir: 模板目录路径。
+            global_config: 全局渲染配置，作为未声明 meta 字段时的回退值。
+            strict: 是否启用严格模式；为 True 时任一模板编码、配置或读取出错即抛出异常，
+                为 False 时记录告警并跳过异常模板。
 
         Returns:
-            按 name 排序的 TemplateItemConfig 列表
+            按 ``*.html`` 文件名字典序排列的 ``TemplateItemConfig`` 列表。
 
         Raises:
-            ValueError: 目录为空或无有效模板
+            ValueError: 目录不存在、无有效模板，或 ``strict=True`` 时模板编码/配置非法。
+            OSError: ``strict=True`` 时读取模板文件失败。
         """
         # 规范化为绝对路径
         dir_path = Path(templates_dir).resolve()
@@ -143,10 +146,7 @@ class TemplateDiscovery:
         return items
 
     def _parse_meta(self, html_path: Path) -> dict[str, str]:
-        """使用 HTMLParser 提取 <head> 段中的 moyuren meta 标签。
-
-        只读取文件前 16KB，解析 moyuren:* meta 标签。
-        """
+        """读取模板前 16,384 个字符，提取 <head> 内的 moyuren:* meta 标签。"""
         with open(html_path, encoding="utf-8") as f:
             content = f.read(_READ_LIMIT)
         parser = _MetaParser()
@@ -193,7 +193,7 @@ class TemplateDiscovery:
         jq_str = meta.get("jpeg-quality")
         jpeg_quality = int(jq_str) if jq_str is not None else global_config.jpeg_quality
 
-        # show_kfc / show_stock: meta > 默认 true，严格校验
+        # 模块展示开关：meta 优先，未声明时默认均为 true（严格校验布尔字面量）
         show_kfc = self._parse_bool(meta.get("show-kfc", "true"), "show-kfc")
         show_stock = self._parse_bool(meta.get("show-stock", "true"), "show-stock")
         show_daily_english = self._parse_bool(meta.get("show-daily-english", "true"), "show-daily-english")

@@ -1,3 +1,5 @@
+"""每日英语选词与本地 ECDICT SQLite 词典按需下载、查询及坏库自愈服务。"""
+
 from __future__ import annotations
 
 import asyncio
@@ -98,15 +100,7 @@ def _get_ensure_ready_lock() -> asyncio.Lock:
 
 
 def _split_lines(value: str | None, max_lines: int) -> str | None:
-    """清理多行文本并限制返回行数。
-
-    Args:
-        value: 原始文本；None 会直接返回 None。
-        max_lines: 最多保留的非空行数。
-
-    Returns:
-        清理后的文本；无有效内容时返回 None。
-    """
+    """过滤空行并最多保留前 max_lines 行文本；无有效内容时返回 None。"""
     if value is None:
         return None
     lines = [line.rstrip() for line in value.splitlines()]
@@ -117,14 +111,7 @@ def _split_lines(value: str | None, max_lines: int) -> str | None:
 
 
 def _parse_int(value: Any) -> int | None:
-    """将词库字段解析为整数。
-
-    Args:
-        value: 待解析的任意字段值。
-
-    Returns:
-        解析后的整数；空值、布尔值或非法字符串返回 None。
-    """
+    """将词库字段安全转为整数（排除 bool，空值或非法字符串返回 None）。"""
     if value is None:
         return None
     if isinstance(value, bool):
@@ -143,14 +130,7 @@ def _parse_int(value: Any) -> int | None:
 
 
 def _parse_bool_oxford(value: Any) -> bool:
-    """解析词库中的牛津核心词标记。
-
-    Args:
-        value: 词库中的原始标记值。
-
-    Returns:
-        True 表示标记为牛津核心词，否则为 False。
-    """
+    """判断词库字段是否标记为牛津核心 3000 词（兼容 True / 1 / '1'）。"""
     return value in (True, 1, "1")
 
 
@@ -480,6 +460,7 @@ class SQLiteBackend:
         async_lock = _get_ensure_ready_lock()
         lock_file = Path(str(self._db_path) + ".lock")
 
+        # 进程内锁 + 跨进程文件锁双重串行化，防止冷启动并发重复下载数百 MB 词典归档
         async with async_lock:
             async with async_file_lock(lock_file, timeout=300.0):
                 if self._db_path.exists():
@@ -920,13 +901,13 @@ class DailyEnglishService:
             return None
 
     async def fetch_daily_word(self, target_date: date | None = None) -> WordInfo | None:
-        """获取当天展示用单词信息。
+        """优先从在线随机词接口抽词并查本地词典补全释义；接口连续失败达阈值后回退本地词典选词。
+
+        Args:
+            target_date: 业务目标日期，用于生成本地回退选词的确定性种子（YYYYMMDD）。
 
         Returns:
-            成功补全释义的单词信息；API 与本地回退均不可用时返回 None。
-
-        Side Effects:
-            会访问外部随机单词 API，并可能调用后端本地随机选择逻辑。
+            完整的单词释义对象；若词典不可用或在线抽词成功但连续未命中本地词典则返回 None。
         """
         api_failures = 0
         min_d, max_d = self._difficulty_range_tuple()

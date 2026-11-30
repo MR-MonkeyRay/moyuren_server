@@ -56,12 +56,7 @@ class AppError(Exception):
     """应用基础异常。"""
 
     def __init__(self, message: str, code: ErrorCode) -> None:
-        """初始化应用基础异常.
-
-        Args:
-            message: 面向调用方或日志的人类可读错误信息.
-            code: 应用内部标准错误码.
-        """
+        """记录错误说明与内部标准错误码。"""
         self.message = message
         self.code = code
         super().__init__(message)
@@ -75,12 +70,7 @@ class ConfigError(AppError):
         message: str = "Configuration error",
         code: ErrorCode = ErrorCode.CONFIG_LOAD_FAILED,
     ) -> None:
-        """初始化配置相关异常.
-
-        Args:
-            message: 配置错误说明.
-            code: 配置错误码.
-        """
+        """以配置错误码初始化异常。"""
         super().__init__(message, code)
 
 
@@ -90,12 +80,7 @@ class FetchError(AppError):
     def __init__(
         self, message: str = "Fetch error", code: ErrorCode = ErrorCode.FETCH_REQUEST_FAILED
     ) -> None:
-        """初始化数据获取相关异常.
-
-        Args:
-            message: 数据获取错误说明.
-            code: 数据获取错误码.
-        """
+        """以数据获取错误码初始化异常。"""
         super().__init__(message, code)
 
 
@@ -103,7 +88,7 @@ class WebhookDeliveryError(FetchError):
     """Webhook 推送在 HTTP 或服务商响应层面失败。"""
 
     def __init__(self, message: str, status_code: int) -> None:
-        """保留 HTTP 状态码，但不保留可能含密钥的请求对象。"""
+        """保留 HTTP 状态码供重试判定，但不挂载可能含密钥的原始请求对象。"""
         super().__init__(message)
         self.status_code = status_code
 
@@ -116,12 +101,7 @@ class RenderError(AppError):
         message: str = "Render error",
         code: ErrorCode = ErrorCode.RENDER_PLAYWRIGHT_ERROR,
     ) -> None:
-        """初始化渲染相关异常.
-
-        Args:
-            message: 渲染错误说明.
-            code: 渲染错误码.
-        """
+        """以渲染错误码初始化异常。"""
         super().__init__(message, code)
 
 
@@ -137,12 +117,7 @@ class StorageError(AppError):
         message: str = "Storage error",
         code: ErrorCode = ErrorCode.STORAGE_WRITE_FAILED,
     ) -> None:
-        """初始化存储相关异常.
-
-        Args:
-            message: 存储错误说明.
-            code: 存储错误码.
-        """
+        """以存储错误码初始化异常。"""
         super().__init__(message, code)
 
 
@@ -154,26 +129,12 @@ class GenerationBusyError(AppError):
         message: str = "Generation in progress",
         code: ErrorCode = ErrorCode.GENERATION_BUSY,
     ) -> None:
-        """初始化生成繁忙异常。
-
-        Args:
-            message: 生成繁忙提示说明。
-            code: 标准错误码，默认 ``GENERATION_5002``。
-        """
+        """以生成繁忙错误码（GENERATION_5002）初始化异常。"""
         super().__init__(message, code)
 
 
 def error_response(code: ErrorCode, message: str) -> dict[str, Any]:
-    """
-    构造标准化错误响应。
-
-    Args:
-        code: 错误码枚举。
-        message: 人类可读的错误信息。
-
-    Returns:
-        包含错误信息的字典。
-    """
+    """构造形如 {"error": {"code": ..., "message": ...}} 的标准错误响应字典。"""
     return {"error": {"code": code.value, "message": message}}
 
 
@@ -211,5 +172,5 @@ ERROR_HTTP_STATUS: dict[ErrorCode, int] = {
 
 
 def get_http_status(code: ErrorCode) -> int:
-    """获取错误码对应的 HTTP 状态码"""
+    """查询错误码对应的 HTTP 状态码，未映射时默认返回 500。"""
     return ERROR_HTTP_STATUS.get(code, 500)

@@ -1,4 +1,4 @@
-"""应用服务构建与启动辅助。"""
+"""服务容器组装、定时任务注册与启动预热。"""
 
 import asyncio
 import logging
@@ -170,6 +170,7 @@ def build_services(
         max_images_per_template_per_day=config.cache.max_images_per_template_per_day,
         logger=logger,
     )
+    # 未启用通知或 webhooks 列表为空时不实例化，下游按 None 直接跳过推送
     notify_config = getattr(config, "notify", None)
     notifier = (
         WebhookNotifier(
@@ -236,7 +237,7 @@ def register_scheduled_jobs(
 async def warmup_daily_cache(
     services: AppServices, config: AppConfig, logger: logging.Logger
 ) -> None:
-    """预热日级数据源缓存。"""
+    """并发预热所有已启用的落盘日级缓存（股票指数使用短 TTL 内存缓存，留到生成时按需拉取）。"""
     logger.info("Warming up daily cache...")
     named_tasks: list[tuple[str, Awaitable[object]]] = []
     optional_services = (
@@ -266,7 +267,7 @@ async def warmup_daily_cache(
 
 
 async def ensure_today_data(app: FastAPI) -> None:
-    """校验今日缓存数据，必要时生成首张图片。"""
+    """检查当日数据文件，缺失、损坏或内部日期不符时触发全模板初始生成。"""
     config: AppConfig = app.state.config
     logger: logging.Logger = app.state.logger
     today_str = today_business().isoformat()
@@ -281,6 +282,7 @@ async def ensure_today_data(app: FastAPI) -> None:
     if not need_regenerate:
         return
 
+    # 文件可读但内部日期已过期时不预先删除，以便刷新失败时仍可兜底；文件损坏或误建同名目录则先清理再重建
     if cache_is_valid_but_expired:
         logger.info("Cache expired but valid, triggering background refresh...")
         try:
@@ -325,7 +327,7 @@ async def ensure_today_data(app: FastAPI) -> None:
 def _inspect_today_data(
     data_file: Path, today_str: str, logger: logging.Logger
 ) -> tuple[bool, bool]:
-    """返回缓存数据是否需要重新生成，以及是否仅为过期（stale）。"""
+    """检查当日数据文件，返回 (是否需要重生成, 原文件是否可读但内部日期已过期)。"""
     if not data_file.exists():
         logger.info("No existing data file found for today")
         return True, False

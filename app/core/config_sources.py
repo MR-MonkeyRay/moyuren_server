@@ -1,4 +1,4 @@
-"""数据源、公共实例与全局网络配置子模块。"""
+"""全局网络代理、60s 公共实例与各数据源配置模型。"""
 
 import logging
 import re
@@ -12,7 +12,7 @@ _STOCK_INDEX_SECID_PATTERN = re.compile(r"^\d+\.[A-Za-z0-9]+$")
 _HOST_LABEL_PATTERN = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 
 def _normalize_hostname(value: str) -> str:
-    """归一化裸主机名，拒绝 URL、端口、通配符与空标签。"""
+    """转小写并校验裸域名（不含协议、端口、路径或通配符）。"""
     hostname = value.strip().lower()
     if len(hostname) > 253 or not all(
         _HOST_LABEL_PATTERN.fullmatch(label) for label in hostname.split(".")
@@ -32,16 +32,10 @@ class NetworkConfig(BaseModel):
     @field_validator("ghproxy_urls")
     @classmethod
     def validate_ghproxy_urls(cls, value: list[str]) -> list[str]:
-        """过滤并返回合法的 GitHub 代理地址.
-
-        Args:
-            value: 配置中的代理 URL 列表.
-
-        Returns:
-            仅包含 http 或 https 且不带 query/fragment 的 URL 列表.
+        """过滤非法 GitHub 代理前缀，仅保留无 query/fragment 的 HTTP(S) URL。
 
         Side Effects:
-            对被跳过的非法 URL 写入 warning 日志.
+            跳过非法地址时记录 warning 日志（单个失效镜像不阻断服务启动）。
         """
         from app.core.network import redact_url
 
@@ -64,7 +58,7 @@ class NetworkConfig(BaseModel):
     @field_validator("proxy_url")
     @classmethod
     def validate_proxy_url(cls, value: str | None) -> str | None:
-        """校验可选的出站代理 URL。"""
+        """校验可选的出站代理 URL，并提前拦截 Chromium 不支持的带认证 SOCKS5 代理。"""
         from app.core.network import normalize_proxy_url, playwright_proxy_config
 
         normalized_proxy_url = normalize_proxy_url(value)
@@ -73,11 +67,10 @@ class NetworkConfig(BaseModel):
 
 
 class InstancesConfig(BaseModel):
-    """60s 公共实例的全局配置.
+    """60s 公共实例池配置。
 
-    60s 主域名（60s.viki.moe）对数据中心/海外出口 IP 会返回 Cloudflare 403，
-    新闻、趣味内容、疯狂星期四、金价等数据源在主源不可用时切换到公共实例。
-    实例清单对所有 60s 数据源共享，因此在此统一配置。
+    主域名（60s.viki.moe）对部分机房或海外出口 IP 会返回 Cloudflare 403；
+    主源不可用时，新闻、趣味内容、疯狂星期四与金价共享此实例池按健康度切换。
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -89,7 +82,7 @@ class InstancesConfig(BaseModel):
     @field_validator("allowlist")
     @classmethod
     def validate_allowlist(cls, value: list[str] | None) -> list[str] | None:
-        """校验发现实例白名单；*.suffix 仅匹配子域名，不含 suffix 本身。"""
+        """校验自动发现实例白名单（仅作用于 list_url 发现结果，不影响手动 urls；*.suffix 仅匹配子域名）。"""
         if value is None:
             return None
         normalized: list[str] = []
@@ -104,14 +97,7 @@ class InstancesConfig(BaseModel):
     @field_validator("urls")
     @classmethod
     def validate_urls(cls, value: list[str] | None) -> list[str] | None:
-        """归一化实例基地址列表.
-
-        Args:
-            value: 实例基地址列表，例如 ``["https://60s.crystelf.top"]``.
-
-        Returns:
-            去掉末尾斜杠与空项后的列表；未配置时返回 None.
-        """
+        """去除实例基地址首尾空白与末尾斜杠，全空时归一为 None。"""
         if value is None:
             return None
         normalized = [item.strip().rstrip("/") for item in value if item.strip()]
@@ -130,17 +116,7 @@ class DataSourceBase(BaseModel):
     @field_validator("timeout_sec")
     @classmethod
     def validate_timeout(cls, value: int) -> int:
-        """校验数据源请求超时时间.
-
-        Args:
-            value: 超时时间秒数.
-
-        Returns:
-            通过校验的超时时间.
-
-        Raises:
-            ValueError: 超时时间小于等于 0 时抛出.
-        """
+        """要求请求超时秒数为正整数。"""
         if value <= 0:
             raise ValueError("timeout_sec must be positive")
         return value
@@ -156,17 +132,7 @@ class NewsSource(DataSourceBase):
     @field_validator("url")
     @classmethod
     def validate_url(cls, value: str) -> str:
-        """校验新闻数据源 URL 非空.
-
-        Args:
-            value: 新闻数据源 URL.
-
-        Returns:
-            原始 URL 字符串.
-
-        Raises:
-            ValueError: URL 为空时抛出.
-        """
+        """要求新闻源 URL 非空。"""
         if not value:
             raise ValueError("url cannot be empty")
         return value
@@ -185,17 +151,7 @@ class FunContentEndpoint(BaseModel):
     @field_validator("name")
     @classmethod
     def validate_name(cls, value: str) -> str:
-        """校验趣味内容端点名称.
-
-        Args:
-            value: 端点名称.
-
-        Returns:
-            通过校验的端点名称.
-
-        Raises:
-            ValueError: 名称不符合小写字母开头的标识符格式时抛出.
-        """
+        """要求端点名为小写字母开头的字母、数字或下划线标识符。"""
         if not _FUN_CONTENT_ENDPOINT_NAME_PATTERN.match(value):
             raise ValueError("name must match pattern ^[a-z][a-z0-9_]*$")
         return value
@@ -203,17 +159,7 @@ class FunContentEndpoint(BaseModel):
     @field_validator("url", "data_path", "display_title")
     @classmethod
     def validate_non_empty(cls, value: str) -> str:
-        """校验趣味内容端点字符串字段非空.
-
-        Args:
-            value: URL, 数据路径或展示标题.
-
-        Returns:
-            原始字符串值.
-
-        Raises:
-            ValueError: 字符串为空时抛出.
-        """
+        """要求端点 URL、数据路径和展示标题均非空。"""
         if not value:
             raise ValueError("cannot be empty")
         return value
@@ -230,17 +176,7 @@ class FunContentSource(DataSourceBase):
     def validate_endpoints(
         cls, value: list[FunContentEndpoint]
     ) -> list[FunContentEndpoint]:
-        """校验趣味内容端点列表非空.
-
-        Args:
-            value: 趣味内容端点配置列表.
-
-        Returns:
-            原始端点配置列表.
-
-        Raises:
-            ValueError: 列表为空时抛出.
-        """
+        """要求至少配置一个趣味内容端点。"""
         if not value:
             raise ValueError("endpoints cannot be empty")
         return value
@@ -255,17 +191,7 @@ class CrazyThursdaySource(DataSourceBase):
     @field_validator("url")
     @classmethod
     def validate_url(cls, value: str) -> str:
-        """校验疯狂星期四数据源 URL 非空.
-
-        Args:
-            value: 疯狂星期四数据源 URL.
-
-        Returns:
-            原始 URL 字符串.
-
-        Raises:
-            ValueError: URL 为空时抛出.
-        """
+        """要求疯狂星期四数据源 URL 非空。"""
         if not value:
             raise ValueError("url cannot be empty")
         return value
@@ -288,14 +214,7 @@ class SQLiteBackendConfig(BaseModel):
     checksum_sha256: str = ""
 
     def resolve_db_path(self, cache_dir: str | Path) -> Path:
-        """解析绝对数据库路径或相对于缓存根目录的路径.
-
-        Args:
-            cache_dir: 配置中的缓存根目录.
-
-        Returns:
-            绝对数据库路径，或基于缓存根目录的相对路径.
-        """
+        """解析词典数据库路径：db_path 为绝对路径时原样返回，否则拼接到 cache_dir 下。"""
         db_path = Path(self.db_path)
         if db_path.is_absolute():
             return db_path
@@ -316,17 +235,7 @@ class DailyEnglishSource(DataSourceBase):
     @field_validator("difficulty_range")
     @classmethod
     def validate_difficulty_range(cls, value: list[int]) -> list[int]:
-        """校验每日英文单词难度范围.
-
-        Args:
-            value: 包含最小和最大难度的整数列表.
-
-        Returns:
-            原始难度范围列表.
-
-        Raises:
-            ValueError: 列表长度不是 2 或范围不满足 1 <= min <= max <= 5 时抛出.
-        """
+        """要求难度范围为 [min, max] 二元列表，且满足 1 <= min <= max <= 5。"""
         if len(value) != 2:
             raise ValueError("difficulty_range must have exactly 2 elements")
         if not (1 <= value[0] <= value[1] <= 5):
@@ -336,17 +245,7 @@ class DailyEnglishSource(DataSourceBase):
     @field_validator("word_api_url")
     @classmethod
     def validate_word_api_url(cls, value: str) -> str:
-        """校验随机单词 API 地址.
-
-        Args:
-            value: 单词 API URL.
-
-        Returns:
-            原始 URL 字符串.
-
-        Raises:
-            ValueError: URL 不以 http:// 或 https:// 开头时抛出.
-        """
+        """要求随机单词 API 地址以 http:// 或 https:// 开头。"""
         if not value.startswith(("http://", "https://")):
             raise ValueError("word_api_url must start with http:// or https://")
         return value
@@ -354,17 +253,7 @@ class DailyEnglishSource(DataSourceBase):
     @field_validator("max_retries")
     @classmethod
     def validate_max_retries(cls, value: int) -> int:
-        """校验单词获取最大重试次数.
-
-        Args:
-            value: 最大重试次数.
-
-        Returns:
-            通过校验的重试次数.
-
-        Raises:
-            ValueError: 重试次数小于等于 0 时抛出.
-        """
+        """要求选词最大尝试次数为正整数。"""
         if value <= 0:
             raise ValueError("max_retries must be positive")
         return value
@@ -372,24 +261,14 @@ class DailyEnglishSource(DataSourceBase):
     @field_validator("api_failure_threshold")
     @classmethod
     def validate_api_failure_threshold(cls, value: int) -> int:
-        """校验 API 失败阈值.
-
-        Args:
-            value: 连续失败阈值.
-
-        Returns:
-            通过校验的失败阈值.
-
-        Raises:
-            ValueError: 阈值小于 1 时抛出.
-        """
+        """要求连续失败熔断阈值不少于 1。"""
         if value < 1:
             raise ValueError("api_failure_threshold must be >= 1")
         return value
 
 
 class StockIndexItem(BaseModel):
-    """规范化的股票指数配置项。"""
+    """单个股票指数配置项（由 secid 自动提取指数代码 code）。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -401,17 +280,7 @@ class StockIndexItem(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def derive_code(cls, data: Any) -> Any:
-        """校验 secid 格式并派生指数代码.
-
-        Args:
-            data: Pydantic 传入的原始配置数据.
-
-        Returns:
-            包含派生 code 字段的配置数据.
-
-        Raises:
-            ValueError: secid 格式不符合要求时抛出.
-        """
+        """校验 <市场前缀>.<指数代码> 格式的 secid，并提取点号后的代码覆盖写入 code。"""
         if not isinstance(data, dict):
             return data
         normalized = dict(data)
@@ -437,17 +306,7 @@ class StockIndexSource(DataSourceBase):
     @field_validator("quote_url")
     @classmethod
     def validate_quote_url(cls, value: str) -> str:
-        """校验股票指数行情 URL 非空.
-
-        Args:
-            value: 行情接口 URL.
-
-        Returns:
-            原始 URL 字符串.
-
-        Raises:
-            ValueError: URL 为空时抛出.
-        """
+        """要求行情接口 URL 非空。"""
         if not value:
             raise ValueError("quote_url cannot be empty")
         return value
@@ -455,31 +314,14 @@ class StockIndexSource(DataSourceBase):
     @field_validator("market_timezones")
     @classmethod
     def validate_market_timezones(cls, value: dict[str, str]) -> dict[str, str]:
-        """校验市场时区映射非空.
-
-        Args:
-            value: 市场代码到时区名称的映射.
-
-        Returns:
-            原始市场时区映射.
-
-        Raises:
-            ValueError: 映射为空时抛出.
-        """
+        """要求市场时区映射非空。"""
         if not value:
             raise ValueError("market_timezones cannot be empty")
         return value
 
     @model_validator(mode="after")
     def validate_stock_indices(self) -> "StockIndexSource":
-        """校验指数代码唯一且市场已配置时区.
-
-        Returns:
-            通过校验的数据源配置.
-
-        Raises:
-            ValueError: 指数代码重复或市场缺少时区配置时抛出.
-        """
+        """要求指数代码不重复，且每个指数的 market 均已在 market_timezones 中配置时区。"""
         seen_codes: set[str] = set()
         for item in self.secids:
             if item.code in seen_codes:
@@ -495,17 +337,7 @@ class StockIndexSource(DataSourceBase):
     @field_validator("cache_ttl_sec")
     @classmethod
     def validate_cache_ttl(cls, value: int) -> int:
-        """校验股票指数缓存 TTL.
-
-        Args:
-            value: 缓存有效期秒数.
-
-        Returns:
-            通过校验的 TTL 秒数.
-
-        Raises:
-            ValueError: TTL 小于等于 0 时抛出.
-        """
+        """要求行情内存缓存 TTL 秒数为正整数。"""
         if value <= 0:
             raise ValueError("cache_ttl_sec must be positive")
         return value
@@ -520,17 +352,7 @@ class GoldPriceSource(DataSourceBase):
     @field_validator("url")
     @classmethod
     def validate_url(cls, value: str) -> str:
-        """校验金价数据源 URL.
-
-        Args:
-            value: 金价数据源 URL.
-
-        Returns:
-            原始 URL 字符串.
-
-        Raises:
-            ValueError: URL 为空或不以 http:// 或 https:// 开头时抛出.
-        """
+        """要求金价源 URL 非空且以 http:// 或 https:// 开头。"""
         if not value:
             raise ValueError("url cannot be empty")
         if not value.startswith(("http://", "https://")):

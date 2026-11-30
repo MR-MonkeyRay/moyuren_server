@@ -28,10 +28,10 @@ _webhook_request: ContextVar[bool] = ContextVar("webhook_request", default=False
 
 
 class _WebhookLogFilter(logging.Filter):
-    """避免在 Webhook 发送日志中输出 HTTP 库的请求诊断信息。"""
+    """在 Webhook 请求期间拦截 httpx/httpcore 日志，防止路径中的机器人令牌泄露。"""
 
     def filter(self, record: logging.LogRecord) -> bool:
-        """仅屏蔽 Webhook 请求上下文中产生的日志。"""
+        """处于 Webhook 请求上下文时丢弃底层 HTTP 日志。"""
         return not _webhook_request.get()
 
 
@@ -44,7 +44,7 @@ for _logger_name in (
 
 
 class WebhookNotifier:
-    """推送生成的图片，不泄露凭据，也不阻塞生成流程。"""
+    """向多平台推送日历图片通知，负责请求签名、凭据脱敏与跨进程按日去重。"""
 
     def __init__(
         self,
@@ -82,6 +82,7 @@ class WebhookNotifier:
             return
         disk_state = self._read_state()
         self._state_mtime_ns = current_mtime_ns
+        # 同日多进程增量合并各 webhook 已发模板；磁盘日期更新则直接切到新一天，更旧则忽略防回退
         if disk_state["date"] == self._state["date"]:
             for name, templates in disk_state["sent"].items():
                 self._state["sent"].setdefault(name, {}).update(templates)
@@ -89,7 +90,7 @@ class WebhookNotifier:
             self._state = disk_state
 
     def _read_state(self) -> dict[str, Any]:
-        """仅读取一次发送记录；文件缺失或无效时从空记录开始。"""
+        """读取并校验磁盘上的发送去重状态文件；缺失、损坏或结构非法时返回空状态。"""
         try:
             state = json.loads(self._state_file.read_text(encoding="utf-8"))
             if not isinstance(state, dict) or not isinstance(state.get("date"), str):
@@ -145,7 +146,7 @@ class WebhookNotifier:
         data: dict[str, Any],
         trigger: NotifyTrigger = "manual",
     ) -> None:
-        """为每个符合条件的 Webhook 与模板组合发送一条消息，不向外抛出发送异常。"""
+        """按触发器、模板过滤与每日单次规则推送通知，内部捕获异常以免影响调用方。"""
         try:
             await self._notify(images, data, trigger)
         except Exception as exc:
@@ -181,6 +182,7 @@ class WebhookNotifier:
                         continue
                     record_notify(webhook.name, "success")
                     self._state["sent"].setdefault(webhook.name, {})[template] = data.get("updated_at", "")
+                    # 每发成功一条立即在屏蔽线程中落盘，防止后续批次失败或协程取消导致重发或写盘竞争
                     try:
                         await run_in_thread_shielded(self._save_state)
                     except Exception as exc:
@@ -189,7 +191,7 @@ class WebhookNotifier:
                         )
 
     def _log_failure(self, webhook: WebhookConfig, exc: Exception) -> None:
-        """记录 Webhook 标识与状态，并移除 URL 路径及密钥。"""
+        """记录脱敏后的推送失败日志（抹除 URL 路径/查询串、认证凭据、签名密钥及内嵌 Bot Token）。"""
         url = webhook.url.get_secret_value() if webhook.url else ""
         secret = webhook.secret.get_secret_value() if webhook.secret else ""
         status = (
@@ -200,6 +202,7 @@ class WebhookNotifier:
         path_values = [unquote(part) for part in parts.path.split("/") if part]
         sensitive_values = (
             url, secret, *path_values,
+            # Telegram 路径形如 /bot<token>/sendPhoto，额外把去掉 "bot" 前缀的裸 token 加入脱敏列表
             *(part[3:] for part in path_values if part.startswith("bot") and len(part) > 3),
             *(value for _, value in parse_qsl(parts.query)),
             parts.username or "", parts.password or "",
@@ -213,7 +216,7 @@ class WebhookNotifier:
     def _payload(
         self, webhook: WebhookConfig, template: str, image_url: str, data: dict[str, Any],
     ) -> tuple[str, dict[str, Any], dict[str, str]]:
-        """构建各平台的消息体及带时间戳的签名。"""
+        """组装各平台请求 URL、消息体与请求头（飞书/钉钉在此附带签名，generic 仅写入时间戳头）。"""
         url = webhook.url.get_secret_value() if webhook.url else ""
         secret = webhook.secret.get_secret_value() if webhook.secret else ""
         date = str(data["date"])
@@ -274,6 +277,7 @@ class WebhookNotifier:
         if self._client is None:
             self._client = create_async_client(proxy_url=self._proxy_url)
         for attempt in range(2):
+            # 每次尝试重新组装 payload 与 URL，刷新签名时间戳并避免钉钉重试时重复拼接 query 参数
             url, payload, headers = self._payload(webhook, template, image_url, data)
             body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
             if webhook.type == "generic" and webhook.secret:
