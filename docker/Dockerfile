@@ -1,7 +1,7 @@
 # ============================================
 # 阶段 1：构建 Python 依赖虚拟环境
 # ============================================
-FROM python:3.14-slim-trixie AS builder
+FROM python:3.15-slim-trixie AS builder
 
 WORKDIR /app
 
@@ -16,7 +16,7 @@ RUN python -m venv /opt/venv \
 # ============================================
 # 阶段 2：生成精简运行镜像
 # ============================================
-FROM python:3.14-slim-trixie
+FROM python:3.15-slim-trixie
 
 # 默认运行用户 UID/GID（可通过 --build-arg 调整以对齐宿主机挂载目录属主）
 ARG UID=1000
