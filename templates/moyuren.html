@@ -378,7 +378,7 @@
             flex-direction: column;
         }
         .countdown-wrap {
-            flex: 0 1 auto;
+            flex: 1 1 auto;
             display: flex;
             flex-direction: column;
             justify-content: center;
@@ -552,6 +552,7 @@
 
         /* 空状态样式 */
         .news-empty, .holiday-empty {
+            flex: 1;
             display: flex;
             flex-direction: column;
             align-items: center;
@@ -794,6 +795,7 @@
             font-family: var(--font-number);
         }
         .market-closed {
+            flex: 1;
             display: flex;
             flex-direction: column;
             align-items: center;
@@ -862,12 +864,36 @@
             background: #F8F9F9;
             box-shadow: 1px 1px 4px rgba(0,0,0,0.03);
         }
-        .h-info { display: flex; flex-direction: column; justify-content: center; }
-        .h-name { font-size: 16px; font-weight: 700; color: #333; }
+        .row-main.is-split-holiday {
+            display: grid;
+            grid-template-columns: minmax(0, 55fr) minmax(0, 45fr);
+            gap: var(--spacing);
+            align-items: stretch;
+        }
+        .row-main.is-split-holiday > .col-right {
+            display: contents;
+        }
+        .row-main.is-split-holiday .holiday-card {
+            grid-column: 1 / -1;
+        }
+        .row-main.is-split-holiday .holiday-list {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 8px 12px;
+        }
+        .row-main.is-split-holiday .holiday-list.is-single-item {
+            grid-template-columns: minmax(0, 1fr);
+        }
+        .row-main.is-split-holiday .holiday-empty {
+            grid-column: 1 / -1;
+        }
+
+        .h-info { display: flex; flex-direction: column; justify-content: center; min-width: 0; }
+        .h-name { font-size: 16px; font-weight: 700; color: #333; text-overflow: ellipsis; }
         .holiday-item.normal .h-name { font-weight: 500; color: #555;}
         .h-date { font-size: 11px; color: var(--text-grey); margin-top: 2px; }
 
-        .h-count-wrap { text-align: right; }
+        .h-count-wrap { text-align: right; flex-shrink: 0; margin-left: 8px; }
         .h-num {
             font-size: 27px; font-weight: 800;
             font-family: var(--font-number);
@@ -1398,60 +1424,138 @@
 
     <script>
         document.addEventListener('DOMContentLoaded', () => {
-            const holidayList = document.querySelector('.holiday-list');
-            if (!holidayList) return;
+            const rowMain = document.querySelector('.row-main');
+            const newsCard = rowMain ? rowMain.querySelector('.news-card') : null;
+            const colRight = rowMain ? rowMain.querySelector('.col-right') : null;
+            const marketCard = colRight ? colRight.querySelector('.market-card') : null;
+            const holidayCard = colRight ? colRight.querySelector('.holiday-card') : null;
+            const holidayList = holidayCard ? holidayCard.querySelector('.holiday-list') : null;
+            if (!rowMain || !colRight || !holidayCard || !holidayList) return;
 
-            const holidayItems = Array.from(holidayList.children);
-            if (holidayItems.length === 0) return;
+            const holidayItems = Array.from(holidayList.querySelectorAll('.holiday-item'));
+            const MIN_STACKED_HOLIDAYS = 2;
+            const MAX_SPLIT_HOLIDAYS = 6;
+            const MAX_EXTRA_GAP_PX = 8;
+            const STACKED_OVERFLOW_LIMIT_PX = 80;
+            const EMPTY_HOLIDAY_SPLIT_LIMIT_PX = 140;
 
-            const setVisibleHolidays = () => {
-                // Reset display for all items for recalculation
-                holidayItems.forEach(item => item.style.display = '');
+            const syncMainRowLayout = () => {
+                rowMain.classList.remove('is-split-holiday');
+                holidayList.classList.remove('is-single-item');
+                holidayList.style.gap = '';
+                holidayItems.forEach(item => {
+                    item.style.display = '';
+                });
 
-                const listMaxHeight = holidayList.clientHeight;
-                const listGap = parseFloat(window.getComputedStyle(holidayList).gap) || 0;
-                let accumulatedHeight = 0;
+                // 移动端单列模式与隐藏新闻时不调整节假日显示
+                if (!newsCard || window.matchMedia('(max-width: 768px)').matches) {
+                    return;
+                }
 
-                for (let i = 0; i < holidayItems.length; i++) {
-                    const item = holidayItems[i];
-                    const itemHeight = item.offsetHeight;
-                    
-                    let heightWithGap = itemHeight;
-                    if (i > 0) {
-                        heightWithGap += listGap;
+                if (holidayItems.length === 0) {
+                    newsCard.style.alignSelf = 'flex-start';
+                    colRight.style.alignSelf = 'flex-start';
+                    const newsHeight = newsCard.getBoundingClientRect().height;
+                    const colRightHeight = colRight.getBoundingClientRect().height;
+                    newsCard.style.alignSelf = '';
+                    colRight.style.alignSelf = '';
+                    if (marketCard && colRightHeight - newsHeight > EMPTY_HOLIDAY_SPLIT_LIMIT_PX) {
+                        rowMain.classList.add('is-split-holiday');
                     }
+                    return;
+                }
 
-                    // Use a small buffer (1px) to prevent floating point inaccuracies
-                    if (accumulatedHeight + heightWithGap > listMaxHeight + 1) {
-                        for (let j = i; j < holidayItems.length; j++) {
-                            holidayItems[j].style.display = 'none';
-                        }
+                // 先在列宽下计算节假日条目高度，再隐藏条目获取左右列自然高度，避免节假日列表增高容器形成底部空白
+                const computedListStyle = window.getComputedStyle(holidayList);
+                const baseGap = parseFloat(computedListStyle.rowGap || computedListStyle.gap) || 0;
+                const itemHeights = holidayItems.map(item => item.getBoundingClientRect().height);
+
+                holidayItems.forEach(item => {
+                    item.style.display = 'none';
+                });
+                newsCard.style.alignSelf = 'flex-start';
+                colRight.style.alignSelf = 'flex-start';
+                const newsHeight = newsCard.getBoundingClientRect().height;
+                const rightChromeHeight = colRight.getBoundingClientRect().height;
+                newsCard.style.alignSelf = '';
+                colRight.style.alignSelf = '';
+
+                const availableListHeight = newsHeight - rightChromeHeight;
+                const minRequired = Math.min(MIN_STACKED_HOLIDAYS, holidayItems.length);
+                let minRequiredHeight = 0;
+                for (let i = 0; i < minRequired; i++) {
+                    minRequiredHeight += itemHeights[i] + (i > 0 ? baseGap : 0);
+                }
+
+                // 新闻条目不足时，将假期卡片显示为全宽网格，保持新闻卡片与大盘指数卡片并排等高对齐
+                if (marketCard && minRequiredHeight - availableListHeight > STACKED_OVERFLOW_LIMIT_PX) {
+                    rowMain.classList.add('is-split-holiday');
+                    const splitVisibleCount = Math.min(MAX_SPLIT_HOLIDAYS, holidayItems.length);
+                    if (splitVisibleCount === 1) {
+                        holidayList.classList.add('is-single-item');
+                    }
+                    for (let i = 0; i < holidayItems.length; i++) {
+                        holidayItems[i].style.display = i < splitVisibleCount ? '' : 'none';
+                    }
+                    return;
+                }
+
+                let accumulatedHeight = 0;
+                let fitCount = 0;
+                for (let i = 0; i < itemHeights.length; i++) {
+                    const heightWithGap = itemHeights[i] + (i > 0 ? baseGap : 0);
+                    if (accumulatedHeight + heightWithGap > availableListHeight + 1) {
                         break;
                     }
                     accumulatedHeight += heightWithGap;
+                    fitCount++;
+                }
+
+                const visibleCount = Math.max(fitCount, minRequired);
+                let usedHeight = 0;
+                for (let i = 0; i < holidayItems.length; i++) {
+                    if (i < visibleCount) {
+                        holidayItems[i].style.display = '';
+                        usedHeight += itemHeights[i] + (i > 0 ? baseGap : 0);
+                    } else {
+                        holidayItems[i].style.display = 'none';
+                    }
+                }
+
+                const slack = availableListHeight - usedHeight;
+                if (visibleCount > 1 && slack > 1) {
+                    const extraGap = Math.min(
+                        MAX_EXTRA_GAP_PX,
+                        Math.floor(slack / (visibleCount - 1))
+                    );
+                    if (extraGap > 0) {
+                        holidayList.style.gap = `${baseGap + extraGap}px`;
+                    }
                 }
             };
 
-            const run = () => {
-                // Wait for fonts to load before calculating heights
-                // Fallback to rAF for older browsers without FontFaceSet API
-                if (document.fonts && document.fonts.ready) {
+            syncMainRowLayout();
+
+            if (document.fonts) {
+                if (typeof document.fonts.addEventListener === 'function') {
+                    document.fonts.addEventListener('loadingdone', syncMainRowLayout);
+                }
+                if (document.fonts.ready) {
                     document.fonts.ready.then(() => {
-                        requestAnimationFrame(setVisibleHolidays);
-                    });
-                } else {
-                    requestAnimationFrame(() => {
-                        requestAnimationFrame(setVisibleHolidays);
+                        syncMainRowLayout();
+                        requestAnimationFrame(syncMainRowLayout);
                     });
                 }
-            };
+            } else {
+                requestAnimationFrame(() => {
+                    requestAnimationFrame(syncMainRowLayout);
+                });
+            }
 
-            run();
-
-            // 视口高度收敛调整后同步重算可见节假日，避免无头截图与 150ms 防抖竞态
+            // 视口高度收敛调整后同步重算可见节假日，避免无头截图与防抖竞态
             window.addEventListener('resize', () => {
-                setVisibleHolidays();
-                requestAnimationFrame(setVisibleHolidays);
+                syncMainRowLayout();
+                requestAnimationFrame(syncMainRowLayout);
             });
         });
     </script>
