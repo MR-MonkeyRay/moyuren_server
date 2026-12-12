@@ -73,3 +73,6 @@ docker/Dockerfile.dockerignore
 .coverage.*
 coverage.xml
 htmlcov/
+
+# GitHub Pages static portal
+docs/
