@@ -60,7 +60,8 @@ WORKDIR /app
 COPY --from=builder /opt/venv /opt/venv
 
 # 先安装 Chromium 及系统图形依赖，再复制业务代码，充分利用 Docker 构建层缓存
-RUN playwright install --with-deps chromium \
+# 构建期禁用 Node V8 JIT 与 OpenSSL ARM 硬件指令探测，避免 QEMU arm64 跨架构构建触发 SIGILL
+RUN NODE_OPTIONS="--jitless" OPENSSL_armcap=0 playwright install --with-deps chromium \
     && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
 
 COPY --chown=appuser:appuser docker/docker-entrypoint.sh /app/

@@ -237,3 +237,13 @@ def test_cute_template_renders_optional_news_when_enabled() -> None:
     assert "第一条摸鱼快讯" not in default_html
     assert "📰 今日速览" in enabled_html
     assert "第一条摸鱼快讯" in enabled_html
+
+
+def test_magazine_template_includes_intrinsic_main_row_layout_balancer() -> None:
+    """moyuren.html 应包含基于固有高度的主内容区节假日裁剪与短新闻全宽网格回退逻辑。"""
+    html = _render("moyuren.html")
+
+    assert ".row-main.is-split-holiday" in html
+    assert "const syncMainRowLayout = () => {" in html
+    assert "holidayList.querySelectorAll('.holiday-item')" in html
+    assert "newsCard.style.alignSelf = 'flex-start';" in html

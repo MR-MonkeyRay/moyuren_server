@@ -1,0 +1,3083 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Moyuren · API</title>
+  <meta name="description" content="Moyuren Server iconified API reference and live render showcase" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <script>
+    (function () {
+      try {
+        if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+          document.documentElement.classList.add('js-anim-ready');
+        }
+      } catch (e) {}
+    })();
+  </script>
+  <style>
+    /* ==========================================================================
+       1. Precision Paper (Light) & Obsidian Slate (Dark) Design + Motion Tokens
+       ========================================================================== */
+    :root,
+    [data-theme="light"] {
+      color-scheme: light;
+      --bg-canvas: #FAFAFB;
+      --bg-surface: #FFFFFF;
+      --bg-subtle: #F3F5F8;
+      --bg-track: #ECEFF4;
+      --bg-hover: #E4E8F0;
+      --bg-active: #FFFFFF;
+      --bg-code: #F5F7FA;
+      --bg-glass: rgba(250, 250, 251, 0.84);
+
+      --border-subtle: #E5E7EB;
+      --border-strong: #CBD5E1;
+      --shadow-inset-top: inset 0 1px 0 rgba(255, 255, 255, 0.94);
+      --shadow-surface: 0 1px 3px rgba(15, 23, 42, 0.04), 0 1px 2px rgba(15, 23, 42, 0.02);
+      --shadow-elevated: 0 12px 32px -8px rgba(15, 23, 42, 0.08), 0 2px 6px -1px rgba(15, 23, 42, 0.04);
+      --pill-shadow: 0 1px 3px rgba(15, 23, 42, 0.08), 0 0 0 1px rgba(15, 23, 42, 0.04);
+
+      --text-primary: #0F172A;
+      --text-secondary: #475569;
+      --text-muted: #64748B;
+
+      --accent: #1D4ED8;
+      --accent-soft: rgba(29, 78, 216, 0.09);
+      --accent-border: rgba(29, 78, 216, 0.25);
+      --accent-flash: rgba(217, 119, 6, 0.16);
+      --param-highlight: #B45309;
+      --focus-ring: 0 0 0 3px rgba(29, 78, 216, 0.22);
+      --spotlight-color: rgba(29, 78, 216, 0.30);
+
+      --http-get-fg: #047857;
+      --http-get-bg: rgba(4, 120, 87, 0.10);
+      --http-get-border: rgba(4, 120, 87, 0.24);
+      --status-3xx-fg: #0369A1;
+      --status-3xx-bg: rgba(3, 105, 161, 0.10);
+      --status-4xx-fg: #B45309;
+      --status-4xx-bg: rgba(180, 83, 9, 0.10);
+      --status-5xx-fg: #BE123C;
+      --status-5xx-bg: rgba(190, 18, 60, 0.09);
+
+      --syntax-key: #1E3A8A;
+      --syntax-string: #0F766E;
+      --syntax-number: #9A3412;
+      --syntax-boolean: #6D28D9;
+      --syntax-null: #BE123C;
+      --syntax-comment: #64748B;
+      --syntax-punct: #475569;
+
+      --grid-dot: rgba(15, 23, 42, 0.06);
+
+      --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif;
+      --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
+
+      --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+      --ease-tactile: cubic-bezier(0.2, 0, 0, 1);
+      --ease-out: cubic-bezier(0.25, 1, 0.5, 1);
+      --dur-press: 90ms;
+      --dur-hover: 140ms;
+      --dur-morph: 190ms;
+      --dur-pill: 240ms;
+      --dur-spatial: 340ms;
+      --dur-entrance: 360ms;
+    }
+
+    [data-theme="dark"] {
+      color-scheme: dark;
+      --bg-canvas: #090A0D;
+      --bg-surface: #101319;
+      --bg-subtle: #151922;
+      --bg-track: #171B24;
+      --bg-hover: #1E2430;
+      --bg-active: #252C3B;
+      --bg-code: #0C0F15;
+      --bg-glass: rgba(9, 10, 13, 0.80);
+
+      --border-subtle: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.16);
+      --shadow-inset-top: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+      --shadow-surface: 0 2px 6px rgba(0, 0, 0, 0.28);
+      --shadow-elevated: 0 18px 42px -10px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(255, 255, 255, 0.05);
+      --pill-shadow: 0 2px 5px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+
+      --text-primary: #F1F5F9;
+      --text-secondary: #94A3B8;
+      --text-muted: #7C889B;
+
+      --accent: #60A5FA;
+      --accent-soft: rgba(96, 165, 250, 0.14);
+      --accent-border: rgba(96, 165, 250, 0.32);
+      --accent-flash: rgba(251, 191, 36, 0.18);
+      --param-highlight: #FBBF24;
+      --focus-ring: 0 0 0 3px rgba(96, 165, 250, 0.28);
+      --spotlight-color: rgba(96, 165, 250, 0.40);
+
+      --http-get-fg: #34D399;
+      --http-get-bg: rgba(52, 211, 153, 0.13);
+      --http-get-border: rgba(52, 211, 153, 0.28);
+      --status-3xx-fg: #38BDF8;
+      --status-3xx-bg: rgba(56, 189, 248, 0.13);
+      --status-4xx-fg: #FBBF24;
+      --status-4xx-bg: rgba(251, 191, 36, 0.13);
+      --status-5xx-fg: #FB7185;
+      --status-5xx-bg: rgba(251, 113, 133, 0.13);
+
+      --syntax-key: #93C5FD;
+      --syntax-string: #6EE7B7;
+      --syntax-number: #FDBA74;
+      --syntax-boolean: #C4B5FD;
+      --syntax-null: #FDA4AF;
+      --syntax-comment: #7E8A9E;
+      --syntax-punct: #94A3B8;
+
+      --grid-dot: rgba(255, 255, 255, 0.05);
+    }
+
+    *,
+    *::before,
+    *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+      -webkit-text-size-adjust: 100%;
+      overflow-x: clip;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background-color: var(--bg-canvas);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: 13.5px;
+      line-height: 1.5;
+      font-variant-numeric: tabular-nums;
+      overflow-x: clip;
+    }
+
+    code,
+    pre,
+    .mono {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      font-variant-ligatures: none;
+      font-feature-settings: "liga" 0, "calt" 0;
+    }
+
+    button {
+      font: inherit;
+      color: inherit;
+    }
+
+    a {
+      color: inherit;
+      text-decoration: none;
+    }
+
+    :focus-visible {
+      outline: none;
+      box-shadow: var(--focus-ring);
+    }
+
+    .icon {
+      width: 15px;
+      height: 15px;
+      flex-shrink: 0;
+      stroke: currentColor;
+      stroke-width: 1.85;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      fill: none;
+    }
+
+    .icon-xs {
+      width: 13.5px;
+      height: 13.5px;
+    }
+
+    /* Circular View Transition Theme Switch */
+    ::view-transition-old(root),
+    ::view-transition-new(root) {
+      animation: none;
+      mix-blend-mode: normal;
+    }
+
+    ::view-transition-new(root) {
+      z-index: 2;
+    }
+
+    html.is-theme-switching *,
+    html.is-theme-switching *::before,
+    html.is-theme-switching *::after {
+      transition: none !important;
+    }
+
+    html.is-theme-fallback,
+    html.is-theme-fallback body,
+    html.is-theme-fallback .surface-card,
+    html.is-theme-fallback .pill-group,
+    html.is-theme-fallback .icon-btn {
+      transition:
+        background-color 180ms var(--ease-out),
+        border-color 180ms var(--ease-out),
+        color 180ms var(--ease-out);
+    }
+
+    @keyframes sectionEntrance {
+      from {
+        opacity: 0;
+        transform: translate3d(0, 10px, 0);
+      }
+      to {
+        opacity: 1;
+        transform: translate3d(0, 0, 0);
+      }
+    }
+
+    html.js-anim-ready [data-stagger] {
+      animation: sectionEntrance var(--dur-entrance) var(--ease-out) both;
+      animation-delay: calc(var(--stagger-idx, 0) * 45ms);
+    }
+
+    /* ==========================================================================
+       2. Gliding Pill Segmented Controls ([data-pill-group])
+       ========================================================================== */
+    .pill-group {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 3px;
+      background: var(--bg-track);
+      border: 1px solid var(--border-subtle);
+      border-radius: 9px;
+      isolation: isolate;
+      max-width: 100%;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+
+    .pill-group::-webkit-scrollbar {
+      display: none;
+    }
+
+    .pill-indicator {
+      position: absolute;
+      top: 3px;
+      bottom: 3px;
+      left: 0;
+      width: var(--pill-w, 0px);
+      transform: translate3d(var(--pill-x, 0px), 0, 0);
+      background: var(--bg-active);
+      border-radius: 6px;
+      box-shadow: var(--pill-shadow);
+      z-index: 0;
+      pointer-events: none;
+      will-change: transform, width;
+    }
+
+    .pill-group[data-pill-ready="true"] .pill-indicator {
+      transition:
+        transform var(--dur-pill) var(--ease-spring),
+        width var(--dur-pill) var(--ease-spring);
+    }
+
+    .pill-item {
+      position: relative;
+      z-index: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      border: 0;
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: 12px;
+      font-weight: 500;
+      line-height: 1;
+      height: 26px;
+      padding: 0 10px;
+      border-radius: 6px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: color var(--dur-hover) var(--ease-tactile);
+    }
+
+    .pill-item.pill-icon-only {
+      width: 28px;
+      padding: 0;
+    }
+
+    .pill-item:hover {
+      color: var(--text-primary);
+    }
+
+    .pill-item.is-active {
+      color: var(--text-primary);
+      font-weight: 600;
+    }
+
+    .pill-badge {
+      font-size: 10.5px;
+      padding: 1px 5px;
+      border-radius: 999px;
+      background: var(--bg-hover);
+      color: var(--text-muted);
+    }
+
+    .pill-item.is-active .pill-badge {
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+
+    /* ==========================================================================
+       3. Icon Buttons & Copy-to-Checkmark SVG Morph
+       ========================================================================== */
+    .icon-btn {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      width: 30px;
+      height: 30px;
+      padding: 0;
+      border-radius: 8px;
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      border: 1px solid var(--border-subtle);
+      box-shadow: var(--shadow-inset-top), var(--shadow-surface);
+      cursor: pointer;
+      user-select: none;
+      flex-shrink: 0;
+      transition:
+        transform var(--dur-hover) var(--ease-tactile),
+        border-color var(--dur-hover) var(--ease-tactile),
+        background-color var(--dur-hover) var(--ease-tactile),
+        color var(--dur-hover) var(--ease-tactile);
+    }
+
+    .icon-btn.with-tag {
+      width: auto;
+      padding: 0 9px;
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+
+    .icon-btn:hover:not(:disabled) {
+      transform: translate3d(0, -1px, 0);
+      border-color: var(--border-strong);
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+
+    .icon-btn:active:not(:disabled) {
+      transform: translate3d(0, 0, 0) scale(0.95);
+      transition-duration: var(--dur-press);
+    }
+
+    .icon-btn.btn-accent {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      color: var(--accent);
+    }
+
+    .icon-btn.btn-accent:hover:not(:disabled) {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #FFFFFF;
+    }
+
+    [data-theme="dark"] .icon-btn.btn-accent:hover:not(:disabled) {
+      color: #090A0D;
+    }
+
+    .icon-btn.is-copied {
+      color: var(--http-get-fg) !important;
+      border-color: var(--http-get-border) !important;
+      background: var(--http-get-bg) !important;
+    }
+
+    .copy-stage {
+      position: relative;
+      width: 14px;
+      height: 14px;
+      display: inline-block;
+      flex-shrink: 0;
+    }
+
+    .copy-stage svg {
+      position: absolute;
+      inset: 0;
+      width: 14px;
+      height: 14px;
+      transition:
+        transform 200ms var(--ease-spring),
+        opacity 140ms var(--ease-tactile);
+    }
+
+    .copy-stage .icon-check {
+      opacity: 0;
+      transform: scale(0.5) rotate(-14deg);
+      stroke-dasharray: 24;
+      stroke-dashoffset: 24;
+    }
+
+    .icon-btn.is-copied .icon-copy,
+    .field-chip.is-copied .icon-copy {
+      opacity: 0;
+      transform: scale(0.5) rotate(12deg);
+    }
+
+    .icon-btn.is-copied .icon-check,
+    .field-chip.is-copied .icon-check {
+      opacity: 1;
+      transform: scale(1) rotate(0deg);
+      stroke-dashoffset: 0;
+      transition:
+        transform 220ms var(--ease-spring),
+        opacity 140ms var(--ease-tactile),
+        stroke-dashoffset 240ms var(--ease-spring) 25ms;
+    }
+
+    .icon-spin-once {
+      animation: spinOnce 460ms var(--ease-spring);
+    }
+
+    @keyframes spinOnce {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+
+    /* ==========================================================================
+       4. Sticky Frosted Topbar (Pure Icons & Route Slugs)
+       ========================================================================== */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: var(--bg-glass);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .topbar-inner {
+      max-width: 1360px;
+      margin: 0 auto;
+      padding: 9px 26px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .brand-cluster {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
+    }
+
+    .brand-glyph {
+      width: 29px;
+      height: 29px;
+      border-radius: 8px;
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      color: var(--accent);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .brand-name {
+      font-size: 14.5px;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+      white-space: nowrap;
+    }
+
+    .mini-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--text-muted);
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-subtle);
+      white-space: nowrap;
+    }
+
+    .top-controls {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex-wrap: wrap;
+    }
+
+    /* ==========================================================================
+       5. Main 64% API Stage : 36% Sticky Live Gallery
+       ========================================================================== */
+    .workspace {
+      max-width: 1360px;
+      margin: 0 auto;
+      padding: 24px 26px;
+      display: grid;
+      grid-template-columns: minmax(0, 1.68fr) minmax(320px, 0.96fr);
+      gap: 26px;
+      align-items: start;
+    }
+
+    .api-stage {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      min-width: 0;
+    }
+
+    .surface-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 13px;
+      box-shadow: var(--shadow-inset-top), var(--shadow-surface);
+      min-width: 0;
+    }
+
+    /* Unified Single-Row URL Command Strip */
+    .url-command-bar {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--bg-subtle);
+      border-radius: 13px 13px 0 0;
+    }
+
+    .http-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3px 8px;
+      border-radius: 6px;
+      font-size: 11.5px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      color: var(--http-get-fg);
+      background: var(--http-get-bg);
+      border: 1px solid var(--http-get-border);
+      flex-shrink: 0;
+    }
+
+    .url-stream {
+      flex: 1 1 180px;
+      min-width: 0;
+      padding: 5px 10px;
+      border-radius: 7px;
+      background: var(--bg-code);
+      border: 1px solid var(--border-subtle);
+      font-size: 12.5px;
+      line-height: 1.45;
+      overflow-x: auto;
+      white-space: nowrap;
+      scrollbar-width: none;
+    }
+
+    .url-stream::-webkit-scrollbar {
+      display: none;
+    }
+
+    .url-origin { color: var(--text-muted); }
+    .url-path { color: var(--text-primary); font-weight: 500; }
+    .url-sep { color: var(--text-muted); }
+
+    .url-param {
+      display: inline-block;
+      padding: 0 5px;
+      margin: 0 1px;
+      border-radius: 4px;
+      color: var(--param-highlight);
+      background: var(--accent-flash);
+      font-weight: 500;
+    }
+
+    .url-param.is-changed {
+      animation: paramDiffFlash 500ms var(--ease-spring);
+    }
+
+    @keyframes paramDiffFlash {
+      0% { transform: translate3d(0, 0, 0); filter: brightness(1); }
+      25% { transform: translate3d(0, -1.5px, 0); filter: brightness(1.25); }
+      100% { transform: translate3d(0, 0, 0); filter: brightness(1); }
+    }
+
+    /* Ultra-Clean Iconified Parameter Rows */
+    .param-list {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .param-row {
+      display: grid;
+      grid-template-columns: 118px minmax(0, 1fr);
+      align-items: center;
+      gap: 12px;
+      padding: 9px 14px;
+      border-bottom: 1px solid var(--border-subtle);
+      transition: background-color 130ms ease;
+    }
+
+    .param-row:last-child {
+      border-bottom: 0;
+    }
+
+    .param-row:hover {
+      background-color: rgba(148, 163, 184, 0.03);
+    }
+
+    .param-key {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--text-secondary);
+    }
+
+    .param-key svg {
+      color: var(--text-muted);
+    }
+
+    .param-options {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-wrap: wrap;
+    }
+
+    .opt-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 26px;
+      padding: 0 10px;
+      border-radius: 7px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-subtle);
+      color: var(--text-secondary);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition:
+        transform 120ms var(--ease-tactile),
+        background-color 130ms ease,
+        border-color 130ms ease,
+        color 130ms ease;
+    }
+
+    .opt-pill:hover:not(:disabled) {
+      color: var(--text-primary);
+      border-color: var(--border-strong);
+      transform: translate3d(0, -0.5px, 0);
+    }
+
+    .opt-pill:active:not(:disabled) {
+      transform: scale(0.96);
+    }
+
+    .opt-pill.is-active {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    .opt-pill:disabled {
+      opacity: 0.32;
+      cursor: not-allowed;
+    }
+
+    .lock-icon-chip {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      border: 1px dashed var(--border-strong);
+      color: var(--text-muted);
+      cursor: help;
+    }
+
+    /* Request & Response Code Decks */
+    .deck-head {
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      background: var(--bg-subtle);
+      border-radius: 13px 13px 0 0;
+    }
+
+    .deck-tools {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .code-viewport {
+      margin: 0;
+      padding: 14px 16px;
+      background: var(--bg-code);
+      color: var(--text-primary);
+      font-size: 12.25px;
+      line-height: 1.62;
+      overflow-x: auto;
+      max-height: 360px;
+      overflow-y: auto;
+      border-radius: 0 0 13px 13px;
+    }
+
+    .morph-target.is-morphing {
+      animation: panelMicroReveal var(--dur-morph) var(--ease-spring) both;
+      animation-delay: var(--morph-delay, 0ms);
+    }
+
+    @keyframes panelMicroReveal {
+      from { opacity: 0; transform: translate3d(0, 5px, 0); }
+      to { opacity: 1; transform: translate3d(0, 0, 0); }
+    }
+
+    /* Syntax Highlighting */
+    .syn-key { color: var(--syntax-key); font-weight: 500; }
+    .syn-str { color: var(--syntax-string); }
+    .syn-num { color: var(--syntax-number); }
+    .syn-bool { color: var(--syntax-boolean); font-weight: 500; }
+    .syn-null { color: var(--syntax-null); font-weight: 500; }
+    .syn-comment { color: var(--syntax-comment); font-style: italic; }
+    .syn-punct { color: var(--syntax-punct); }
+
+    .json-fold-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 0 6px;
+      height: 18px;
+      margin: 0 4px;
+      border-radius: 999px;
+      border: 1px solid var(--accent-border);
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      vertical-align: baseline;
+      transition: background-color 130ms ease, color 130ms ease;
+    }
+
+    .json-fold-btn:hover {
+      background: var(--accent);
+      color: #FFFFFF;
+    }
+
+    [data-theme="dark"] .json-fold-btn:hover {
+      color: #090A0D;
+    }
+
+    /* Tab 2: Iconified Zero-Prose Field Chips (Hover Tooltip + Click to Copy) */
+    .deck-pane {
+      padding: 14px 16px;
+    }
+
+    .deck-pane[hidden] {
+      display: none;
+    }
+
+    .pane-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 12px;
+      flex-wrap: wrap;
+    }
+
+    .chip-wall {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+      max-height: 320px;
+      overflow-y: auto;
+      padding: 2px 0;
+    }
+
+    .field-pill-box {
+      display: inline-flex;
+      align-items: center;
+      border-radius: 8px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-subtle);
+      overflow: hidden;
+      transition: border-color 130ms ease, transform 130ms var(--ease-tactile);
+    }
+
+    .field-pill-box:hover {
+      border-color: var(--accent-border);
+      transform: translate3d(0, -1px, 0);
+    }
+
+    .field-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 30px;
+      padding: 0 10px;
+      border: 0;
+      background: transparent;
+      cursor: pointer;
+      font-size: 12px;
+      color: var(--text-primary);
+    }
+
+    .field-chip svg.field-cat-icon {
+      color: var(--accent);
+      width: 13px;
+      height: 13px;
+    }
+
+    .field-chip.is-copied {
+      color: var(--http-get-fg);
+      background: var(--http-get-bg);
+    }
+
+    .field-type-pill {
+      font-size: 10.5px;
+      color: var(--text-muted);
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+    }
+
+    .sub-expand-btn {
+      height: 30px;
+      padding: 0 7px;
+      border: 0;
+      border-left: 1px solid var(--border-subtle);
+      background: var(--bg-track);
+      color: var(--text-secondary);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background-color 130ms ease, color 130ms ease;
+    }
+
+    .sub-expand-btn:hover,
+    .sub-expand-btn.is-open {
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+
+    .subfield-bar {
+      width: 100%;
+      margin-top: 4px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: var(--bg-code);
+      border: 1px dashed var(--border-strong);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .subfield-bar[hidden] {
+      display: none;
+    }
+
+    /* Tab 3: Compact Cache Headers Rows */
+    .kv-table {
+      border: 1px solid var(--border-subtle);
+      border-radius: 9px;
+      overflow: hidden;
+      background: var(--bg-code);
+    }
+
+    .kv-row {
+      display: grid;
+      grid-template-columns: 155px minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .kv-row:last-child {
+      border-bottom: 0;
+    }
+
+    .kv-key { font-size: 12px; font-weight: 600; color: var(--syntax-key); }
+    .kv-val { font-size: 12px; color: var(--syntax-string); overflow-wrap: anywhere; }
+
+    /* Tab 4: Zero-Prose Status Code Chip Matrix + JSON Inspector */
+    .status-split {
+      display: grid;
+      grid-template-columns: minmax(210px, 0.92fr) minmax(0, 1.28fr);
+      gap: 12px;
+      align-items: start;
+    }
+
+    .status-chip-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .code-chip-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 29px;
+      padding: 0 9px;
+      border-radius: 7px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-subtle);
+      cursor: pointer;
+      font-size: 11.5px;
+      font-weight: 600;
+      transition:
+        border-color 130ms ease,
+        background-color 130ms ease,
+        transform 120ms var(--ease-tactile);
+    }
+
+    .code-chip-btn:hover {
+      border-color: var(--border-strong);
+      transform: translate3d(0, -1px, 0);
+    }
+
+    .code-chip-btn.is-active {
+      border-color: var(--accent-border);
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+
+    .status-dot {
+      width: 6.5px;
+      height: 6.5px;
+      border-radius: 999px;
+      flex-shrink: 0;
+    }
+
+    .dot-2xx { background: var(--http-get-fg); }
+    .dot-3xx { background: var(--status-3xx-fg); }
+    .dot-4xx { background: var(--status-4xx-fg); }
+    .dot-5xx { background: var(--status-5xx-fg); }
+
+    .status-code-badge {
+      padding: 2px 7px;
+      border-radius: 5px;
+      font-size: 11px;
+      font-weight: 600;
+      flex-shrink: 0;
+    }
+
+    .sc-2xx { color: var(--http-get-fg); background: var(--http-get-bg); }
+    .sc-3xx { color: var(--status-3xx-fg); background: var(--status-3xx-bg); }
+    .sc-4xx { color: var(--status-4xx-fg); background: var(--status-4xx-bg); }
+    .sc-5xx { color: var(--status-5xx-fg); background: var(--status-5xx-bg); }
+
+    .status-detail-card {
+      border: 1px solid var(--border-subtle);
+      border-radius: 10px;
+      overflow: hidden;
+      background: var(--bg-code);
+    }
+
+    .status-detail-bar {
+      padding: 7px 11px;
+      border-bottom: 1px solid var(--border-subtle);
+      background: var(--bg-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    /* ==========================================================================
+       6. Right Sticky Live Render Studio (Single-Row Iconified Chrome)
+       ========================================================================== */
+    .gallery-aside {
+      position: sticky;
+      top: 68px;
+      min-width: 0;
+    }
+
+    .showcase-frame {
+      position: relative;
+      border-radius: 14px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      box-shadow: var(--shadow-elevated);
+      overflow: hidden;
+    }
+
+    /* 1px Pointer-Tracked Border Spotlight */
+    .showcase-frame::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      padding: 1.25px;
+      background: radial-gradient(
+        260px circle at var(--spot-x, -999px) var(--spot-y, -999px),
+        var(--spotlight-color),
+        transparent 72%
+      );
+      -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+      -webkit-mask-composite: xor;
+      mask-composite: exclude;
+      opacity: var(--spot-opacity, 0);
+      transition: opacity 220ms var(--ease-out);
+      pointer-events: none;
+      z-index: 5;
+    }
+
+    .showcase-frame:hover::before {
+      --spot-opacity: 1;
+    }
+
+    .showcase-head {
+      padding: 9px 12px;
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: var(--bg-subtle);
+    }
+
+    .showcase-actions {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .showcase-canvas {
+      padding: 12px;
+      background-color: var(--bg-code);
+      background-image: radial-gradient(var(--grid-dot) 1px, transparent 1px);
+      background-size: 14px 14px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+
+    .showcase-viewport {
+      position: relative;
+      width: 100%;
+      border-radius: 9px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      overflow: hidden;
+      transition: height var(--dur-spatial) var(--ease-spring);
+    }
+
+    .showcase-viewport.is-contain {
+      height: 505px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--bg-subtle);
+    }
+
+    .showcase-viewport.is-scroll {
+      max-height: 505px;
+      min-height: 320px;
+      overflow-y: auto;
+      scrollbar-width: thin;
+    }
+
+    .showcase-skeleton {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      z-index: 2;
+      background: var(--bg-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-muted);
+      transition: opacity 260ms var(--ease-out);
+    }
+
+    .showcase-skeleton::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      transform: translate3d(-100%, 0, 0);
+      background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.24) 50%, transparent 100%);
+      animation: shimmerGlide 1.4s infinite linear;
+    }
+
+    [data-theme="dark"] .showcase-skeleton::after {
+      background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.06) 50%, transparent 100%);
+    }
+
+    .showcase-viewport.is-loaded .showcase-skeleton {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    @keyframes shimmerGlide {
+      to { transform: translate3d(100%, 0, 0); }
+    }
+
+    .showcase-img {
+      display: block;
+      width: 100%;
+      height: auto;
+      cursor: zoom-in;
+      opacity: 0;
+      filter: blur(10px);
+      transform: scale(1.015);
+      transition:
+        opacity 340ms var(--ease-out),
+        filter 360ms var(--ease-out),
+        transform 360ms var(--ease-spring);
+    }
+
+    .showcase-viewport.is-contain .showcase-img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+    }
+
+    .showcase-img.is-ready {
+      opacity: 1;
+      filter: blur(0);
+      transform: scale(1);
+    }
+
+    .showcase-dock {
+      padding: 9px 12px;
+      border-top: 1px solid var(--border-subtle);
+      background: var(--bg-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .live-dot {
+      width: 6.5px;
+      height: 6.5px;
+      border-radius: 999px;
+      background: var(--http-get-fg);
+      box-shadow: 0 0 0 3px var(--http-get-bg);
+    }
+
+    .dock-btns {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    /* Minimal Footer */
+    .site-footer {
+      max-width: 1360px;
+      margin: 0 auto;
+      padding: 12px 26px 28px;
+      border-top: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      font-size: 11.5px;
+      color: var(--text-muted);
+    }
+
+    /* Frosted Glass Fullscreen Lightbox */
+    .lightbox {
+      position: fixed;
+      inset: 0;
+      z-index: 80;
+      background: rgba(8, 10, 15, 0.78);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      display: flex;
+      flex-direction: column;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 220ms var(--ease-out);
+    }
+
+    .lightbox.is-open {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .lightbox-bar {
+      padding: 10px 20px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+      background: rgba(16, 19, 25, 0.85);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      color: #F1F5F9;
+    }
+
+    .lightbox-stage {
+      flex: 1;
+      overflow: auto;
+      display: flex;
+      align-items: flex-start;
+      justify-content: center;
+      padding: 24px;
+    }
+
+    .lightbox-img {
+      max-width: 100%;
+      height: auto;
+      border-radius: 10px;
+      box-shadow: 0 24px 56px rgba(0, 0, 0, 0.72);
+      transform: scale(0.96);
+      transition:
+        width 220ms var(--ease-spring),
+        transform 260ms var(--ease-spring);
+    }
+
+    .lightbox.is-open .lightbox-img {
+      transform: scale(1);
+    }
+
+    /* Floating Instant Micro-Tooltip */
+    .hover-tooltip {
+      position: fixed;
+      left: 0;
+      top: 0;
+      z-index: 98;
+      padding: 5px 10px;
+      border-radius: 7px;
+      background: var(--text-primary);
+      color: var(--bg-surface);
+      font-size: 11.5px;
+      font-weight: 500;
+      line-height: 1.35;
+      max-width: 260px;
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);
+      pointer-events: none;
+      opacity: 0;
+      transform: translate3d(-50%, -4px, 0);
+      transition: opacity 120ms ease;
+    }
+
+    .hover-tooltip.is-shown {
+      opacity: 1;
+    }
+
+    /* Floating Spring Capsule Toast */
+    .toast-capsule {
+      position: fixed;
+      left: 50%;
+      bottom: 22px;
+      z-index: 95;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 8px 14px;
+      border-radius: 999px;
+      background: var(--text-primary);
+      color: var(--bg-surface);
+      font-size: 12px;
+      font-weight: 500;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.28);
+      opacity: 0;
+      pointer-events: none;
+      transform: translate3d(-50%, 14px, 0) scale(0.96);
+      transition:
+        transform 240ms var(--ease-spring),
+        opacity 180ms var(--ease-out);
+    }
+
+    .toast-capsule.is-visible {
+      opacity: 1;
+      transform: translate3d(-50%, 0, 0) scale(1);
+    }
+
+    @media (max-width: 1100px) {
+      .workspace {
+        grid-template-columns: 1fr;
+        gap: 20px;
+      }
+
+      .gallery-aside {
+        position: static;
+      }
+
+      .showcase-viewport.is-contain,
+      .showcase-viewport.is-scroll {
+        max-width: 480px;
+      }
+    }
+
+    @media (max-width: 720px) {
+      .topbar-inner { padding: 9px 14px; }
+      .workspace { padding: 14px; }
+      .param-row { grid-template-columns: 1fr; gap: 6px; }
+      .status-split { grid-template-columns: 1fr; }
+      .kv-row { grid-template-columns: 1fr; gap: 3px; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-delay: 0ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+      }
+      .showcase-img { filter: none !important; transform: none !important; }
+      .showcase-skeleton::after, .showcase-frame::before { display: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <!-- Sticky Frosted Topbar: Pure Icons + Route Slugs -->
+  <header class="topbar" data-stagger style="--stagger-idx: 0;">
+    <div class="topbar-inner">
+      <div class="brand-cluster">
+        <span class="brand-glyph" aria-hidden="true">
+          <svg class="icon" viewBox="0 0 24 24">
+            <rect x="3" y="4" width="18" height="18" rx="3"></rect>
+            <line x1="16" y1="2" x2="16" y2="6"></line>
+            <line x1="8" y1="2" x2="8" y2="6"></line>
+            <line x1="3" y1="10" x2="21" y2="10"></line>
+            <path d="M8 15h3l2 2 3-4"></path>
+          </svg>
+        </span>
+        <span class="brand-name">Moyuren</span>
+        <span class="mini-chip mono">v0.18.3</span>
+      </div>
+
+      <!-- 4 Public Endpoints as Crisp Icon + Route Slug Pills -->
+      <nav class="pill-group" data-pill-group id="endpointNavGroup" aria-label="API Endpoints">
+        <button type="button" class="pill-item is-active mono" data-action="select-endpoint" data-value="moyuren" data-tip-key="tip_ep_moyuren">
+          <svg class="icon icon-xs" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
+          <span>/moyuren</span>
+        </button>
+        <button type="button" class="pill-item mono" data-action="select-endpoint" data-value="templates" data-tip-key="tip_ep_templates">
+          <svg class="icon icon-xs" viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg>
+          <span>/templates</span>
+        </button>
+        <button type="button" class="pill-item mono" data-action="select-endpoint" data-value="feed" data-tip-key="tip_ep_feed">
+          <svg class="icon icon-xs" viewBox="0 0 24 24"><path d="M4 11a9 9 0 0 1 9 9"></path><path d="M4 4a16 16 0 0 1 16 16"></path><circle cx="5" cy="19" r="1"></circle></svg>
+          <span>/feed.xml</span>
+        </button>
+        <button type="button" class="pill-item mono" data-action="select-endpoint" data-value="static" data-tip-key="tip_ep_static">
+          <svg class="icon icon-xs" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><polyline points="21 15 16 10 5 21"></polyline></svg>
+          <span>/static</span>
+        </button>
+      </nav>
+
+      <div class="top-controls">
+        <!-- Icon-Only Light / Dark Gliding Switcher -->
+        <div class="pill-group" data-pill-group id="themePillGroup" role="group" aria-label="Theme">
+          <button type="button" class="pill-item pill-icon-only" id="themeLightBtn" data-action="set-theme" data-value="light" data-tip-key="tip_light" aria-label="Light">
+            <svg class="icon icon-xs" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line></svg>
+          </button>
+          <button type="button" class="pill-item pill-icon-only is-active" id="themeDarkBtn" data-action="set-theme" data-value="dark" data-tip-key="tip_dark" aria-label="Dark">
+            <svg class="icon icon-xs" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
+          </button>
+        </div>
+
+        <!-- Compact i18n Switcher -->
+        <div class="pill-group" data-pill-group id="langPillGroup" role="group" aria-label="Language">
+          <button type="button" class="pill-item is-active" id="langZhBtn" data-action="set-lang" data-value="zh">中</button>
+          <button type="button" class="pill-item mono" id="langEnBtn" data-action="set-lang" data-value="en">EN</button>
+        </div>
+
+        <!-- Icon-Only GitHub Button -->
+        <a class="icon-btn" href="https://github.com/MR-MonkeyRay/moyuren_server" target="_blank" rel="noopener noreferrer" data-tip="GitHub · MR-MonkeyRay/moyuren_server" aria-label="GitHub">
+          <svg class="icon icon-xs" viewBox="0 0 24 24"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"></path><path d="M9 18c-4.51 2-5-2-7-2"></path></svg>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main 64% API Stage : 36% Sticky Live Render Studio -->
+  <main class="workspace">
+    <!-- Left Primary Stage: Streamlined & Iconified API Explorer -->
+    <section class="api-stage" aria-label="API Explorer">
+      <!-- 1. Merged URL Command Strip + Iconified Parameter Matrix -->
+      <article class="surface-card" data-stagger style="--stagger-idx: 1;">
+        <div class="url-command-bar">
+          <span class="http-badge mono">GET</span>
+          <div class="url-stream mono" id="urlDiffStream"></div>
+          <button type="button" class="icon-btn" id="resetParamsBtn" data-action="reset-params" data-tip-key="tip_reset" aria-label="Reset">
+            <svg class="icon icon-xs" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path></svg>
+          </button>
+          <button type="button" class="icon-btn btn-accent" data-action="copy-url" data-tip-key="tip_copy_url" aria-label="Copy URL">
+            <span class="copy-stage" aria-hidden="true">
+              <svg class="icon icon-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+              <svg class="icon icon-check" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg>
+            </span>
+          </button>
+        </div>
+
+        <div class="param-list" id="paramListContainer"></div>
+      </article>
+
+      <!-- 2. Iconified Request Snippet Deck -->
+      <article class="surface-card" data-stagger style="--stagger-idx: 2;">
+        <div class="deck-head">
+          <div class="pill-group" data-pill-group id="snippetLangGroup" role="tablist" aria-label="Snippet Format">
+            <button type="button" class="pill-item is-active mono" data-action="set-snippet-lang" data-value="curl">
+              <svg class="icon icon-xs" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"></polyline><line x1="12" y1="19" x2="20" y2="19"></line></svg>
+              <span>cURL</span>
+            </button>
+            <button type="button" class="pill-item mono" data-action="set-snippet-lang" data-value="js">
+              <svg class="icon icon-xs" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
+              <span>Fetch</span>
+            </button>
+            <button type="button" class="pill-item mono" data-action="set-snippet-lang" data-value="python">
+              <svg class="icon icon-xs" viewBox="0 0 24 24"><path d="M12 2v20M2 12h20"></path></svg>
+              <span>Py</span>
+            </button>
+            <button type="button" class="pill-item mono" data-action="set-snippet-lang" data-value="markdown">
+              <svg class="icon icon-xs" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"></rect><polyline points="7 15 7 9 10 12 13 9 13 15"></polyline><line x1="17" y1="9" x2="17" y2="15"></line></svg>
+              <span>MD</span>
+            </button>
+            <button type="button" class="pill-item mono" data-action="set-snippet-lang" data-value="html">
+              <svg class="icon icon-xs" viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>
+              <span>HTML</span>
+            </button>
+          </div>
+          <button type="button" class="icon-btn" data-action="copy-snippet" data-tip-key="tip_copy_code" aria-label="Copy Snippet">
+            <span class="copy-stage" aria-hidden="true">
+              <svg class="icon icon-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+              <svg class="icon icon-check" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg>
+            </span>
+          </button>
+        </div>
+        <pre class="code-viewport mono morph-target" id="requestCodePre"></pre>
+      </article>
+
+      <!-- 3. Iconified 4-in-1 Response Content Deck -->
+      <article class="surface-card" data-stagger style="--stagger-idx: 3;">
+        <div class="deck-head">
+          <div class="pill-group" data-pill-group id="responseTabGroup" role="tablist" aria-label="Response Tabs">
+            <button type="button" class="pill-item is-active" data-action="set-res-tab" data-value="sample">
+              <svg class="icon icon-xs" viewBox="0 0 24 24"><path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5c0 1.1.9 2 2 2h1"></path><path d="M16 21h1a2 2 0 0 0 2-2v-5c0-1.1.9-2 2-2a2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1"></path></svg>
+              <span data-i18n="tab_sample">样例</span>
+            </button>
+            <button type="button" class="pill-item" data-action="set-res-tab" data-value="schema">
+              <svg class="icon icon-xs" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"></ellipse><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path></svg>
+              <span data-i18n="tab_schema">字段</span>
+              <span class="pill-badge mono">21</span>
+            </button>
+            <button type="button" class="pill-item" data-action="set-res-tab" data-value="headers">
+              <svg class="icon icon-xs" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="8" rx="2" ry="2"></rect><rect x="2" y="14" width="20" height="8" rx="2" ry="2"></rect><line x1="6" y1="6" x2="6.01" y2="6"></line><line x1="6" y1="18" x2="6.01" y2="18"></line></svg>
+              <span data-i18n="tab_headers">头</span>
+            </button>
+            <button type="button" class="pill-item" data-action="set-res-tab" data-value="status">
+              <svg class="icon icon-xs" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
+              <span data-i18n="tab_status">状态</span>
+              <span class="pill-badge mono">13</span>
+            </button>
+          </div>
+
+          <div class="deck-tools" id="sampleToolsCluster">
+            <span class="status-code-badge sc-2xx mono">200</span>
+            <span class="mini-chip mono" id="responseMimeChip">JSON</span>
+            <button type="button" class="icon-btn" id="toggleJsonFoldBtn" data-action="toggle-all-folds" data-tip-key="tip_fold" aria-label="Toggle Fold" hidden>
+              <svg class="icon icon-xs" viewBox="0 0 24 24"><polyline points="7 15 12 20 17 15"></polyline><polyline points="7 9 12 4 17 9"></polyline></svg>
+            </button>
+            <button type="button" class="icon-btn" data-action="copy-sample" data-tip-key="tip_copy_sample" aria-label="Copy Sample">
+              <span class="copy-stage" aria-hidden="true">
+                <svg class="icon icon-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+                <svg class="icon icon-check" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg>
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <!-- View 1: Syntax-Highlighted Response Body -->
+        <div id="paneSample">
+          <pre class="code-viewport mono morph-target" id="responseSamplePre"></pre>
+        </div>
+
+        <!-- View 2: 21 Zero-Prose Iconified Field Chips (Hover Tooltip + Click Copy + Subfield Expand) -->
+        <div class="deck-pane morph-target" id="paneSchema" hidden>
+          <div class="pane-toolbar">
+            <div class="pill-group" data-pill-group id="schemaFilterGroup" role="group" aria-label="Field Category">
+              <button type="button" class="pill-item is-active" data-action="filter-schema" data-value="all">
+                <svg class="icon icon-xs" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg>
+                <span data-i18n="sf_all">全部</span>
+              </button>
+              <button type="button" class="pill-item" data-action="filter-schema" data-value="core">
+                <svg class="icon icon-xs" viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 12 12 17 22 12"></polyline></svg>
+                <span data-i18n="sf_core">基础</span>
+              </button>
+              <button type="button" class="pill-item" data-action="filter-schema" data-value="calendar">
+                <svg class="icon icon-xs" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"></rect><line x1="3" y1="10" x2="21" y2="10"></line></svg>
+                <span data-i18n="sf_cal">日历</span>
+              </button>
+              <button type="button" class="pill-item" data-action="filter-schema" data-value="market">
+                <svg class="icon icon-xs" viewBox="0 0 24 24"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"></polyline><polyline points="17 6 23 6 23 12"></polyline></svg>
+                <span data-i18n="sf_mkt">行情</span>
+              </button>
+              <button type="button" class="pill-item" data-action="filter-schema" data-value="fun">
+                <svg class="icon icon-xs" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
+                <span data-i18n="sf_fun">内容</span>
+              </button>
+            </div>
+            <button type="button" class="opt-pill mono" id="compactOnlyBtn" data-action="toggle-compact-schema" data-tip-key="tip_compact">
+              <svg class="icon icon-xs" viewBox="0 0 24 24"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon></svg>
+              <span>5</span>
+            </button>
+          </div>
+          <div class="chip-wall" id="schemaCardsContainer"></div>
+          <div id="activeSubfieldContainer"></div>
+        </div>
+
+        <!-- View 3: Cache Headers -->
+        <div class="deck-pane morph-target" id="paneHeaders" hidden>
+          <div class="pane-toolbar">
+            <div class="pill-group" data-pill-group id="headerScenarioGroup" role="group" aria-label="Cache Mode">
+              <button type="button" class="pill-item is-active" data-action="set-header-scene" data-value="today">
+                <svg class="icon icon-xs" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+                <span data-i18n="hs_today">当日</span>
+              </button>
+              <button type="button" class="pill-item" data-action="set-header-scene" data-value="history">
+                <svg class="icon icon-xs" viewBox="0 0 24 24"><path d="M21 8v13H3V8"></path><path d="M1 3h22v5H1z"></path></svg>
+                <span data-i18n="hs_history">历史</span>
+              </button>
+              <button type="button" class="pill-item" data-action="set-header-scene" data-value="feed">
+                <svg class="icon icon-xs" viewBox="0 0 24 24"><path d="M4 11a9 9 0 0 1 9 9"></path><path d="M4 4a16 16 0 0 1 16 16"></path><circle cx="5" cy="19" r="1"></circle></svg>
+                <span>RSS</span>
+              </button>
+            </div>
+          </div>
+          <div class="kv-table" id="headersTableContainer"></div>
+        </div>
+
+        <!-- View 4: 13 Public Status & Error Codes (Compact Chip Matrix + JSON) -->
+        <div class="deck-pane morph-target" id="paneStatus" hidden>
+          <div class="pane-toolbar">
+            <div class="pill-group" data-pill-group id="statusFilterGroup" role="group" aria-label="Status Group">
+              <button type="button" class="pill-item is-active mono" data-action="filter-status" data-value="all">13</button>
+              <button type="button" class="pill-item mono" data-action="filter-status" data-value="2xx">2xx/3xx</button>
+              <button type="button" class="pill-item mono" data-action="filter-status" data-value="4xx">4xx</button>
+              <button type="button" class="pill-item mono" data-action="filter-status" data-value="5xx">5xx</button>
+            </div>
+          </div>
+
+          <div class="status-split">
+            <div class="status-chip-grid" id="statusListContainer"></div>
+            <div class="status-detail-card">
+              <div class="status-detail-bar">
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                  <span class="status-code-badge sc-4xx mono" id="activeStatusHttpBadge">400</span>
+                  <span class="mini-chip" id="activeStatusNoteChip"></span>
+                  <span class="mini-chip mono" id="activeStatusHeaderChip">no-store</span>
+                </div>
+                <button type="button" class="icon-btn" data-action="copy-status-json" data-tip-key="tip_copy_sample" aria-label="Copy Error JSON">
+                  <span class="copy-stage" aria-hidden="true">
+                    <svg class="icon icon-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+                    <svg class="icon icon-check" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                  </span>
+                </button>
+              </div>
+              <pre class="code-viewport mono morph-target" id="statusDetailPre" style="max-height:220px;white-space:pre-wrap;overflow-wrap:anywhere;"></pre>
+            </div>
+          </div>
+        </div>
+      </article>
+    </section>
+
+    <!-- Right Sticky Stage: Single-Row Iconified Live Render Studio -->
+    <aside class="gallery-aside" data-stagger style="--stagger-idx: 4;" aria-label="Live Render">
+      <div class="showcase-frame" id="showcaseFrame">
+        <div class="showcase-head">
+          <!-- Template Gliding Switcher -->
+          <div class="pill-group" data-pill-group id="stageTplGroup" role="group" aria-label="Template">
+            <button type="button" class="pill-item is-active mono" data-action="stage-template" data-value="moyuren" data-tip-key="tip_tpl_mag">
+              <svg class="icon icon-xs" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>
+              <span>moyuren</span>
+            </button>
+            <button type="button" class="pill-item mono" data-action="stage-template" data-value="moyuren_cute" data-tip-key="tip_tpl_cute">
+              <svg class="icon icon-xs" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
+              <span>cute</span>
+            </button>
+          </div>
+
+          <!-- Icon-Only Fit, Refresh & Zoom Controls -->
+          <div class="showcase-actions">
+            <div class="pill-group" data-pill-group id="stageFitGroup" role="group" aria-label="Fit Mode">
+              <button type="button" class="pill-item pill-icon-only is-active" data-action="stage-fit" data-value="contain" data-tip-key="tip_fit_contain" aria-label="Fit View">
+                <svg class="icon icon-xs" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="2"></rect></svg>
+              </button>
+              <button type="button" class="pill-item pill-icon-only" data-action="stage-fit" data-value="scroll" data-tip-key="tip_fit_scroll" aria-label="Full Width">
+                <svg class="icon icon-xs" viewBox="0 0 24 24"><polyline points="7 15 12 20 17 15"></polyline><polyline points="7 9 12 4 17 9"></polyline></svg>
+              </button>
+            </div>
+            <button type="button" class="icon-btn" id="refreshStageBtn" data-action="refresh-stage" data-tip-key="tip_refresh" aria-label="Refresh">
+              <svg class="icon icon-xs" id="refreshStageIcon" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg>
+            </button>
+            <button type="button" class="icon-btn" data-action="open-lightbox" data-tip-key="tip_zoom" aria-label="Zoom">
+              <svg class="icon icon-xs" viewBox="0 0 24 24"><polyline points="15 3 21 3 21 9"></polyline><polyline points="9 21 3 21 3 15"></polyline><line x1="21" y1="3" x2="14" y2="10"></line><line x1="3" y1="21" x2="10" y2="14"></line></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="showcase-canvas">
+          <div class="showcase-viewport is-contain" id="showcaseViewport">
+            <div class="showcase-skeleton" id="showcaseSkeleton" aria-hidden="true"></div>
+            <img
+              id="stageLiveImg"
+              class="showcase-img"
+              src="https://api.monkeyray.net/api/v1/moyuren?encode=image&amp;template=moyuren"
+              alt="Moyuren Live Server Render"
+            />
+          </div>
+        </div>
+
+        <!-- Minimal Icon Dock -->
+        <div class="showcase-dock">
+          <span class="mini-chip mono">
+            <span class="live-dot" aria-hidden="true"></span>
+            <span id="stageDimMeta">JPEG</span>
+          </span>
+
+          <div class="dock-btns">
+            <button type="button" class="icon-btn btn-accent" data-action="copy-stage-url" data-tip-key="tip_copy_img_url" aria-label="Copy Image URL">
+              <span class="copy-stage" aria-hidden="true">
+                <svg class="icon icon-copy" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg>
+                <svg class="icon icon-check" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg>
+              </span>
+            </button>
+            <button type="button" class="icon-btn with-tag mono" data-action="copy-stage-md" data-tip="Markdown" aria-label="Copy Markdown">
+              <span class="copy-stage" aria-hidden="true">
+                <svg class="icon icon-copy" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"></rect><polyline points="7 15 7 9 10 12 13 9 13 15"></polyline><line x1="17" y1="9" x2="17" y2="15"></line></svg>
+                <svg class="icon icon-check" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg>
+              </span>
+              <span>MD</span>
+            </button>
+            <button type="button" class="icon-btn with-tag mono" data-action="copy-stage-html" data-tip="HTML &lt;img&gt;" aria-label="Copy HTML">
+              <span class="copy-stage" aria-hidden="true">
+                <svg class="icon icon-copy" viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>
+                <svg class="icon icon-check" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg>
+              </span>
+              <span>HTML</span>
+            </button>
+            <a class="icon-btn" id="stageDownloadLink" href="https://api.monkeyray.net/api/v1/moyuren?encode=image&amp;template=moyuren" target="_blank" rel="noopener noreferrer" data-tip-key="tip_download" aria-label="Download">
+              <svg class="icon icon-xs" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+            </a>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <footer class="site-footer">
+    <div style="display:flex;align-items:center;gap:8px;">
+      <span class="mono">Moyuren v0.18.3</span>
+      <span>·</span>
+      <span class="mono">AGPL-3.0</span>
+    </div>
+    <div style="display:flex;align-items:center;gap:6px;">
+      <span class="mono">api.monkeyray.net</span>
+      <button type="button" class="icon-btn" data-action="copy-raw" data-value="https://api.monkeyray.net/api/v1/moyuren" data-tip="https://api.monkeyray.net/api/v1/moyuren" aria-label="Copy Sample Endpoint">
+        <span class="copy-stage" aria-hidden="true">
+          <svg class="icon icon-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+          <svg class="icon icon-check" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg>
+        </span>
+      </button>
+    </div>
+  </footer>
+
+  <!-- Frosted Glass Fullscreen Lightbox -->
+  <div class="lightbox" id="lightboxModal" role="dialog" aria-modal="true" aria-label="Fullscreen Preview">
+    <div class="lightbox-bar">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <span class="mini-chip mono" id="lightboxMetaChip">moyuren</span>
+        <div class="pill-group" data-pill-group id="lbTplGroup" role="group" aria-label="Template">
+          <button type="button" class="pill-item is-active mono" data-action="stage-template" data-value="moyuren">moyuren</button>
+          <button type="button" class="pill-item mono" data-action="stage-template" data-value="moyuren_cute">cute</button>
+        </div>
+        <div class="pill-group" data-pill-group id="lbZoomGroup" role="group" aria-label="Zoom">
+          <button type="button" class="pill-item mono" data-action="lightbox-zoom" data-value="0.75">75%</button>
+          <button type="button" class="pill-item is-active mono" data-action="lightbox-zoom" data-value="1">100%</button>
+          <button type="button" class="pill-item mono" data-action="lightbox-zoom" data-value="1.5">150%</button>
+          <button type="button" class="pill-item mono" data-action="lightbox-zoom" data-value="2">200%</button>
+        </div>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px;">
+        <a class="icon-btn btn-accent" id="lightboxDownloadLink" href="https://api.monkeyray.net/api/v1/moyuren?encode=image&amp;template=moyuren" target="_blank" rel="noopener noreferrer" aria-label="Download">
+          <svg class="icon icon-xs" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+        </a>
+        <button type="button" class="icon-btn" data-action="close-lightbox" aria-label="Close">
+          <svg class="icon icon-xs" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      </div>
+    </div>
+    <div class="lightbox-stage" id="lightboxStageBackdrop">
+      <img id="lightboxImg" class="lightbox-img" src="https://api.monkeyray.net/api/v1/moyuren?encode=image&amp;template=moyuren" alt="Moyuren Calendar Preview" style="width:540px;" />
+    </div>
+  </div>
+
+  <!-- Instant Hover Micro-Tooltip -->
+  <div class="hover-tooltip" id="hoverTip" role="tooltip"></div>
+
+  <!-- Spring Floating Capsule Toast -->
+  <div class="toast-capsule" id="toastBox" role="status" aria-live="polite">
+    <svg class="icon icon-xs" style="color:var(--http-get-fg);" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg>
+    <span id="toastMessage">Copied</span>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      var BASE_ORIGIN = 'https://api.monkeyray.net';
+      var MIRROR_LATEST_JPG = 'https://moyuren.pages.dev/latest.jpg';
+      var SAMPLE_DATE = '2026-12-11';
+      var FALLBACK_SNAPSHOTS = {
+        moyuren: './assets/fallback-moyuren.webp',
+        moyuren_cute: './assets/fallback-moyuren-cute.webp'
+      };
+
+      /* Inline SVG Icon Snippets */
+      var ICONS = {
+        code: '<svg class="icon icon-xs" viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>',
+        layout: '<svg class="icon icon-xs" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"></rect><line x1="3" y1="9" x2="21" y2="9"></line><line x1="9" y1="21" x2="9" y2="9"></line></svg>',
+        cal: '<svg class="icon icon-xs" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"></rect><line x1="3" y1="10" x2="21" y2="10"></line></svg>',
+        tree: '<svg class="icon icon-xs" viewBox="0 0 24 24"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg>',
+        img: '<svg class="icon icon-xs" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><polyline points="21 15 16 10 5 21"></polyline></svg>',
+        ruler: '<svg class="icon icon-xs" viewBox="0 0 24 24"><polyline points="15 3 21 3 21 9"></polyline><polyline points="9 21 3 21 3 15"></polyline><line x1="21" y1="3" x2="14" y2="10"></line><line x1="3" y1="21" x2="10" y2="14"></line></svg>',
+        hash: '<svg class="icon icon-xs" viewBox="0 0 24 24"><line x1="4" y1="9" x2="20" y2="9"></line><line x1="4" y1="15" x2="20" y2="15"></line><line x1="10" y1="3" x2="8" y2="21"></line><line x1="16" y1="3" x2="14" y2="21"></line></svg>',
+        file: '<svg class="icon icon-xs" viewBox="0 0 24 24"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><polyline points="13 2 13 9 20 9"></polyline></svg>',
+        lock: '<svg class="icon icon-xs" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>',
+        check: '<svg class="icon icon-xs" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg>',
+        cat_core: '<svg class="field-cat-icon icon" viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 12 12 17 22 12"></polyline></svg>',
+        cat_calendar: '<svg class="field-cat-icon icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"></rect><line x1="3" y1="10" x2="21" y2="10"></line></svg>',
+        cat_market: '<svg class="field-cat-icon icon" viewBox="0 0 24 24"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"></polyline><polyline points="17 6 23 6 23 12"></polyline></svg>',
+        cat_fun: '<svg class="field-cat-icon icon" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>'
+      };
+
+      /* Ultra-Concise Microcopy & Tooltip Dictionary */
+      var I18N = {
+        zh: {
+          page_title: 'Moyuren · API',
+          tab_sample: '样例',
+          tab_schema: '字段',
+          tab_headers: '头',
+          tab_status: '状态',
+          sf_all: '全部',
+          sf_core: '基础',
+          sf_cal: '日历',
+          sf_mkt: '行情',
+          sf_fun: '内容',
+          hs_today: '当日',
+          hs_history: '历史',
+          tip_ep_moyuren: 'GET /api/v1/moyuren · 日历主接口',
+          tip_ep_templates: 'GET /api/v1/templates · 模板列表',
+          tip_ep_feed: 'GET /api/v1/feed.xml · RSS 2.0',
+          tip_ep_static: 'GET /static/{filename} · 静态图片',
+          tip_light: '亮色主题',
+          tip_dark: '暗色主题',
+          tip_reset: '重置参数',
+          tip_copy_url: '复制请求链接',
+          tip_copy_code: '复制请求代码',
+          tip_fold: '展开 / 折叠数组',
+          tip_copy_sample: '复制返回样例',
+          tip_compact: '仅显示精简模式 5 字段',
+          tip_tpl_mag: '杂志风格模板 (moyuren)',
+          tip_tpl_cute: '波普风格模板 (moyuren_cute)',
+          tip_fit_contain: '整图预览',
+          tip_fit_scroll: '满宽滚动',
+          tip_refresh: '刷新实时渲染图',
+          tip_zoom: '全屏放大',
+          tip_copy_img_url: '复制图片直链',
+          tip_download: '下载原图',
+          lock_json: '仅 encode=json 生效',
+          lock_img: '仅 encode=image | url 生效',
+          no_params: '无参数',
+          md_alt: '摸鱼日历',
+          toast_copied: '已复制',
+          toast_refreshed: '已刷新',
+          toast_reset: '已重置'
+        },
+        en: {
+          page_title: 'Moyuren · API',
+          tab_sample: 'Body',
+          tab_schema: 'Schema',
+          tab_headers: 'Headers',
+          tab_status: 'Status',
+          sf_all: 'All',
+          sf_core: 'Core',
+          sf_cal: 'Cal',
+          sf_mkt: 'Mkt',
+          sf_fun: 'Fun',
+          hs_today: 'Today',
+          hs_history: 'Archive',
+          tip_ep_moyuren: 'GET /api/v1/moyuren · Calendar API',
+          tip_ep_templates: 'GET /api/v1/templates · Template list',
+          tip_ep_feed: 'GET /api/v1/feed.xml · RSS 2.0 feed',
+          tip_ep_static: 'GET /static/{filename} · Cached image',
+          tip_light: 'Light theme',
+          tip_dark: 'Dark theme',
+          tip_reset: 'Reset parameters',
+          tip_copy_url: 'Copy request URL',
+          tip_copy_code: 'Copy snippet',
+          tip_fold: 'Expand / collapse arrays',
+          tip_copy_sample: 'Copy sample',
+          tip_compact: 'Filter 5 compact fields',
+          tip_tpl_mag: 'Magazine template (moyuren)',
+          tip_tpl_cute: 'Pop cute template (moyuren_cute)',
+          tip_fit_contain: 'Fit whole poster',
+          tip_fit_scroll: 'Full width scroll',
+          tip_refresh: 'Refresh live render',
+          tip_zoom: 'Fullscreen zoom',
+          tip_copy_img_url: 'Copy direct image URL',
+          tip_download: 'Download image',
+          lock_json: 'encode=json only',
+          lock_img: 'encode=image | url only',
+          no_params: '0 params',
+          md_alt: 'Moyuren Calendar',
+          toast_copied: 'Copied',
+          toast_refreshed: 'Refreshed',
+          toast_reset: 'Reset'
+        }
+      };
+
+      /* 21 Iconified Field Chips (Descriptions surfaced via hover tooltip) */
+      var SCHEMA_CARDS = [
+        { id: 'f01', key: 'date', type: 'str', group: 'core', compact: true, zh: '业务日期 YYYY-MM-DD', en: 'Calendar date YYYY-MM-DD' },
+        { id: 'f02', key: 'updated', type: 'str', group: 'core', compact: true, zh: '生成时间文本 (含 updated_at 毫秒戳)', en: 'Timestamp string (+ updated_at ms)', subs: ['updated', 'updated_at'] },
+        { id: 'f03', key: 'image', type: 'url', group: 'core', compact: true, zh: '主图完整静态链接', en: 'Primary rendered image URL' },
+        { id: 'f04', key: 'variants', type: 'arr', group: 'core', compact: true, zh: '多格式/多宽度图片变体列表', en: 'Format & width image variants', subs: ['variants[].image', 'variants[].format', 'variants[].width'] },
+        { id: 'f05', key: 'is_stale', type: 'bool', group: 'core', compact: false, zh: '缓存降级标记与 source_date', en: 'Fallback flag & source_date', subs: ['is_stale', 'source_date'] },
+        { id: 'f06', key: 'weekday', type: 'str', group: 'calendar', compact: false, zh: '中文星期名称', en: 'Weekday label' },
+        { id: 'f07', key: 'lunar_date', type: 'str', group: 'calendar', compact: false, zh: '农历月日', en: 'Lunar month & day' },
+        { id: 'f08', key: 'date_info', type: 'obj', group: 'calendar', compact: false, zh: '干支生肖、星座、月相、节日', en: 'Zodiac, constellation & moon phase', subs: ['date_info.lunar_year', 'date_info.zodiac', 'date_info.constellation', 'date_info.moon_phase', 'date_info.is_holiday'] },
+        { id: 'f09', key: 'solar_term', type: 'obj', group: 'calendar', compact: false, zh: '最近节气与倒计时', en: 'Upcoming solar term & countdown', subs: ['solar_term.name', 'solar_term.name_en', 'solar_term.days_left', 'solar_term.date'] },
+        { id: 'f10', key: 'guide', type: 'obj', group: 'calendar', compact: false, zh: '黄历宜 (yi) 与忌 (ji)', en: 'Daily almanac yi & ji', subs: ['guide.yi[]', 'guide.ji[]'] },
+        { id: 'f11', key: 'weekend', type: 'obj', group: 'calendar', compact: false, zh: '周末倒计时天数', en: 'Days until weekend', subs: ['weekend.days_left', 'weekend.is_weekend'] },
+        { id: 'f12', key: 'holidays', type: 'arr', group: 'calendar', compact: false, zh: '节假日倒计时与假期天数', en: 'Upcoming holidays & durations', subs: ['holidays[].name', 'holidays[].days_left', 'holidays[].duration'] },
+        { id: 'f13', key: 'payday', type: 'obj', group: 'calendar', compact: false, zh: '发薪日倒计时', en: 'Next payday countdown', subs: ['payday.date', 'payday.days_left', 'payday.day_of_month'] },
+        { id: 'f14', key: 'news_list', type: 'arr', group: 'market', compact: false, zh: '每日精选热点新闻列表', en: 'Daily curated news headlines' },
+        { id: 'f15', key: 'news_meta', type: 'obj', group: 'market', compact: false, zh: '新闻源日期与更新时间', en: 'News source timestamp', subs: ['news_meta.date', 'news_meta.updated'] },
+        { id: 'f16', key: 'stock_indices', type: 'obj', group: 'market', compact: false, zh: 'A 股 / 港股 / 美股指数行情', en: 'CN / HK / US market indices', subs: ['stock_indices.items[].code', 'stock_indices.items[].price', 'stock_indices.items[].change_pct', 'stock_indices.trading_day'] },
+        { id: 'f17', key: 'gold_price', type: 'obj', group: 'market', compact: false, zh: '今日金价与回收价', en: 'Gold price & buyback', subs: ['gold_price.today_price', 'gold_price.sell_price', 'gold_price.unit'] },
+        { id: 'f18', key: 'fun_content', type: 'obj', group: 'fun', compact: false, zh: '每日一言或趣味语录', en: 'Daily quote or fun snippet', subs: ['fun_content.type', 'fun_content.title', 'fun_content.text'] },
+        { id: 'f19', key: 'daily_english', type: 'obj', group: 'fun', compact: false, zh: '每日英语单词、音标与释义', en: 'Daily English word & phonetics', subs: ['daily_english.word', 'daily_english.phonetic', 'daily_english.translation', 'daily_english.collins'] },
+        { id: 'f20', key: 'is_crazy_thursday', type: 'bool', group: 'fun', compact: false, zh: '星期四标记', en: 'Thursday flag' },
+        { id: 'f21', key: 'kfc_content_full', type: 'obj?', group: 'fun', compact: false, zh: '星期四文案与结构对象', en: 'Thursday copy payload', subs: ['kfc_content', 'kfc_content_full.title', 'kfc_content_full.content'] }
+      ];
+
+      var HEADER_SCENES = {
+        today: [
+          { key: 'Cache-Control', val: 'public, max-age=300, must-revalidate', badge: '200' },
+          { key: 'ETag', val: 'W/"1796950802442"', badge: '304' },
+          { key: 'Last-Modified', val: 'Fri, 11 Dec 2026 01:00:02 GMT', badge: 'GMT' },
+          { key: 'Content-Disposition', val: 'attachment; filename="moyuren_20261211_090001.jpg"', badge: 'image' }
+        ],
+        history: [
+          { key: 'Cache-Control', val: 'public, max-age=31536000, immutable', badge: '1y' },
+          { key: 'ETag', val: 'W/"1796864401000:jpeg:1200:moyuren_w1200.jpg"', badge: 'ETag' }
+        ],
+        feed: [
+          { key: 'Cache-Control', val: 'public, max-age=300, must-revalidate', badge: '5m' },
+          { key: 'Content-Type', val: 'application/rss+xml; charset=utf-8', badge: 'XML' }
+        ]
+      };
+
+      /* 13 Public Status & Error Codes */
+      var STATUS_SPECS = [
+        { code: '200', http: '200 OK', group: '2xx', cls: 'sc-2xx', dot: 'dot-2xx', header: 'max-age=300', zh: '成功', en: 'Success', body: { date: '2026-12-11', updated: '2026/12/11 09:00:02', updated_at: 1796950802442, image: 'https://api.monkeyray.net/static/moyuren_20261211_090001.jpg' } },
+        { code: '304', http: '304 Not Modified', group: '2xx', cls: 'sc-3xx', dot: 'dot-3xx', header: 'ETag', zh: '未变更', en: 'Not modified', rawBody: '// 304 Empty Body' },
+        { code: 'API_7001', http: '400', group: '4xx', cls: 'sc-4xx', dot: 'dot-4xx', header: 'no-store', zh: '日期格式错误', en: 'Bad date', body: { error: { code: 'API_7001', message: 'Invalid date format: 2026/12/11, expected YYYY-MM-DD' } } },
+        { code: 'API_7002', http: '400', group: '4xx', cls: 'sc-4xx', dot: 'dot-4xx', header: 'no-store', zh: '编码枚举错误', en: 'Bad encode', body: { error: { code: 'API_7002', message: 'Invalid encode parameter: xml' } } },
+        { code: 'API_7003', http: '400', group: '4xx', cls: 'sc-4xx', dot: 'dot-4xx', header: 'no-store', zh: '参数组合冲突', en: 'Param conflict', body: { error: { code: 'API_7003', message: 'format and width are only valid for encode=image or encode=url' } } },
+        { code: 'API_7004', http: '404', group: '4xx', cls: 'sc-4xx', dot: 'dot-4xx', header: 'no-store', zh: '模板不存在', en: 'Unknown template', body: { error: { code: 'API_7004', message: 'No image found for template: custom' } } },
+        { code: 'API_7005', http: '404', group: '4xx', cls: 'sc-4xx', dot: 'dot-4xx', header: 'no-store', zh: '日期无缓存', en: 'No date data', body: { error: { code: 'API_7005', message: 'No data available for date: 2024-01-01' } } },
+        { code: 'STORAGE_4002', http: '400/500', group: '4xx', cls: 'sc-4xx', dot: 'dot-4xx', header: 'no-store', zh: '读取异常', en: 'Read failed', body: { error: { code: 'STORAGE_4002', message: 'Invalid data file format' } } },
+        { code: 'STORAGE_4003', http: '404', group: '4xx', cls: 'sc-4xx', dot: 'dot-4xx', header: 'no-store', zh: '图片缺失', en: 'Image missing', body: { error: { code: 'STORAGE_4003', message: 'Image file not found' } } },
+        { code: 'RENDER_3003', http: '500', group: '5xx', cls: 'sc-5xx', dot: 'dot-5xx', header: 'no-store', zh: '源图处理失败', en: 'Render save error', body: { error: { code: 'RENDER_3003', message: 'Failed to inspect source image' } } },
+        { code: 'GENERATION_5001', http: '500', group: '5xx', cls: 'sc-5xx', dot: 'dot-5xx', header: 'no-store', zh: '生成失败', en: 'Gen failed', body: { error: { code: 'GENERATION_5001', message: 'Image generation failed, please try again later' } } },
+        { code: 'GENERATION_5002', http: '503', group: '5xx', cls: 'sc-5xx', dot: 'dot-5xx', header: 'Retry-After: 5', zh: '生成繁忙', en: 'Lock busy', body: { error: { code: 'GENERATION_5002', message: 'Image generation in progress' } } },
+        { code: 'INTERNAL_9001', http: '500', group: '5xx', cls: 'sc-5xx', dot: 'dot-5xx', header: 'no-store', zh: '内部错误', en: 'Internal error', body: { error: { code: 'INTERNAL_9001', message: 'Internal server error' } } }
+      ];
+
+      /* Application State */
+      var initialTheme = 'dark';
+      if (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) {
+        initialTheme = 'light';
+      }
+
+      var state = {
+        theme: initialTheme,
+        lang: 'zh',
+        endpointId: 'moyuren',
+        params: {
+          encode: 'json',
+          template: '',
+          date: '',
+          detail: false,
+          format: '',
+          width: '',
+          limit: '',
+          staticFile: 'moyuren_20261211_090001.jpg'
+        },
+        snippetLang: 'curl',
+        resTab: 'sample',
+        foldedKeys: { variants: false, news_list: true, holidays: true, items: true },
+        allExpanded: false,
+        schemaFilter: 'all',
+        compactOnly: false,
+        activeSubfieldId: '',
+        headerScene: 'today',
+        statusFilter: 'all',
+        selectedStatusCode: 'API_7003',
+        stage: {
+          template: 'moyuren',
+          fitMode: 'contain',
+          bust: 0,
+          fallbackTier: 0,
+          lightboxOpen: false,
+          lightboxZoom: 1
+        }
+      };
+
+      try {
+        var savedTheme = localStorage.getItem('moyuren_modern_theme');
+        if (savedTheme === 'light' || savedTheme === 'dark') state.theme = savedTheme;
+        var savedLang = localStorage.getItem('moyuren_modern_lang');
+        if (savedLang === 'zh' || savedLang === 'en') state.lang = savedLang;
+      } catch (e) {}
+
+      function t(key) {
+        var pack = I18N[state.lang] || I18N.zh;
+        return pack[key] || I18N.zh[key] || key;
+      }
+
+      function escapeHtml(str) {
+        return String(str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      /* ========================================================================
+         Gliding Pill Engine ([data-pill-group])
+         ======================================================================== */
+      function syncPillGroup(group) {
+        if (!group) return;
+        var indicator = group.querySelector('.pill-indicator');
+        if (!indicator) {
+          indicator = document.createElement('span');
+          indicator.className = 'pill-indicator';
+          indicator.setAttribute('aria-hidden', 'true');
+          group.insertBefore(indicator, group.firstChild);
+        }
+        var active = group.querySelector('.pill-item.is-active');
+        if (!active || active.offsetWidth === 0) {
+          indicator.style.opacity = '0';
+          return;
+        }
+        indicator.style.opacity = '1';
+        group.style.setProperty('--pill-x', active.offsetLeft + 'px');
+        group.style.setProperty('--pill-w', active.offsetWidth + 'px');
+      }
+
+      function syncAllPills() {
+        document.querySelectorAll('[data-pill-group]').forEach(syncPillGroup);
+      }
+
+      function initPillGroups() {
+        var groups = document.querySelectorAll('[data-pill-group]');
+        if (typeof ResizeObserver !== 'undefined') {
+          var ro = new ResizeObserver(function (entries) {
+            entries.forEach(function (entry) {
+              var grp = entry.target.closest('[data-pill-group]');
+              if (grp) syncPillGroup(grp);
+            });
+          });
+          groups.forEach(function (grp) {
+            ro.observe(grp);
+            grp.querySelectorAll('.pill-item').forEach(function (item) { ro.observe(item); });
+          });
+        }
+        syncAllPills();
+        requestAnimationFrame(function () {
+          requestAnimationFrame(function () {
+            groups.forEach(function (grp) { grp.setAttribute('data-pill-ready', 'true'); });
+          });
+        });
+      }
+
+      /* ========================================================================
+         Instant Hover Tooltip Engine ([data-tip] / [data-tip-key])
+         ======================================================================== */
+      var tipEl = document.getElementById('hoverTip');
+      function resolveTipText(target) {
+        var key = target.getAttribute('data-tip-key');
+        if (key) return t(key);
+        return target.getAttribute('data-tip') || '';
+      }
+
+      function positionTip(target) {
+        var txt = resolveTipText(target);
+        if (!txt) {
+          tipEl.classList.remove('is-shown');
+          return;
+        }
+        tipEl.textContent = txt;
+        tipEl.classList.add('is-shown');
+        var rect = target.getBoundingClientRect();
+        var cx = Math.min(Math.max(rect.left + rect.width / 2, 80), window.innerWidth - 80);
+        var topY = rect.top - tipEl.offsetHeight - 7;
+        if (topY < 8) topY = rect.bottom + 7;
+        tipEl.style.left = cx + 'px';
+        tipEl.style.top = topY + 'px';
+      }
+
+      document.addEventListener('pointerover', function (ev) {
+        var target = ev.target.closest('[data-tip], [data-tip-key]');
+        if (!target) {
+          tipEl.classList.remove('is-shown');
+          return;
+        }
+        positionTip(target);
+      });
+
+      document.addEventListener('pointerout', function (ev) {
+        if (ev.target.closest('[data-tip], [data-tip-key]')) {
+          tipEl.classList.remove('is-shown');
+        }
+      });
+
+      /* ========================================================================
+         Toast, Copy SVG Morph & Circular Theme Switch
+         ======================================================================== */
+      var toastTimer = null;
+      var copyTimers = new WeakMap();
+
+      function showToast(msg) {
+        var box = document.getElementById('toastBox');
+        document.getElementById('toastMessage').textContent = msg;
+        box.classList.add('is-visible');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(function () {
+          box.classList.remove('is-visible');
+        }, 1700);
+      }
+
+      function triggerCopy(text, label, btnEl) {
+        var onDone = function () {
+          if (btnEl) {
+            btnEl.classList.add('is-copied');
+            clearTimeout(copyTimers.get(btnEl));
+            copyTimers.set(btnEl, setTimeout(function () {
+              btnEl.classList.remove('is-copied');
+            }, 1400));
+          }
+          showToast(label ? (t('toast_copied') + ' · ' + label) : t('toast_copied'));
+        };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(onDone).catch(function () {
+            fallbackCopy(text, onDone);
+          });
+        } else {
+          fallbackCopy(text, onDone);
+        }
+      }
+
+      function fallbackCopy(text, onDone) {
+        var ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', 'readonly');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try {
+          document.execCommand('copy');
+          onDone();
+        } catch (err) {}
+        document.body.removeChild(ta);
+      }
+
+      function applyThemeDOM() {
+        document.documentElement.setAttribute('data-theme', state.theme);
+        document.getElementById('themeLightBtn').classList.toggle('is-active', state.theme === 'light');
+        document.getElementById('themeDarkBtn').classList.toggle('is-active', state.theme === 'dark');
+        syncPillGroup(document.getElementById('themePillGroup'));
+      }
+
+      function switchThemeAnimated(nextTheme, clickEvent) {
+        if (state.theme === nextTheme) return;
+        state.theme = nextTheme;
+        try { localStorage.setItem('moyuren_modern_theme', nextTheme); } catch (e) {}
+
+        var root = document.documentElement;
+        var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (!document.startViewTransition || reduced) {
+          if (!reduced) root.classList.add('is-theme-fallback');
+          applyThemeDOM();
+          setTimeout(function () { root.classList.remove('is-theme-fallback'); }, 220);
+          return;
+        }
+
+        var x = clickEvent ? clickEvent.clientX : window.innerWidth - 100;
+        var y = clickEvent ? clickEvent.clientY : 26;
+        var maxRadius = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y));
+
+        root.classList.add('is-theme-switching');
+        var vt = document.startViewTransition(function () { applyThemeDOM(); });
+        vt.ready.then(function () {
+          root.animate(
+            { clipPath: ['circle(0px at ' + x + 'px ' + y + 'px)', 'circle(' + maxRadius + 'px at ' + x + 'px ' + y + 'px)'] },
+            { duration: 380, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', pseudoElement: '::view-transition-new(root)' }
+          );
+        }).catch(function () {});
+        vt.finished.finally(function () {
+          root.classList.remove('is-theme-switching');
+        });
+      }
+
+      function triggerMorph(elements) {
+        elements.forEach(function (item) { if (item.el) item.el.classList.remove('is-morphing'); });
+        void document.body.offsetWidth;
+        elements.forEach(function (item) {
+          if (item.el) {
+            item.el.style.setProperty('--morph-delay', item.delay || '0ms');
+            item.el.classList.add('is-morphing');
+          }
+        });
+      }
+
+      /* ========================================================================
+         Request Builder, URL Token-Diff & Parameter Rows
+         ======================================================================== */
+      var prevUrlState = { path: '', params: {} };
+
+      function buildCurrentRequest() {
+        var p = state.params;
+        var path = '/api/v1/moyuren';
+        var queryPairs = [];
+        var mime = 'application/json';
+        var shortMime = 'JSON';
+
+        if (state.endpointId === 'moyuren') {
+          path = '/api/v1/moyuren';
+          if (p.encode && p.encode !== 'json') queryPairs.push(['encode', p.encode]);
+          if (p.template) queryPairs.push(['template', p.template]);
+          if (p.date) queryPairs.push(['date', p.date]);
+          if (p.encode === 'json' && p.detail) queryPairs.push(['detail', 'true']);
+          if (p.encode === 'image' || p.encode === 'url') {
+            if (p.format) queryPairs.push(['format', p.format]);
+            if (p.width) queryPairs.push(['width', p.width]);
+          }
+          if (p.encode === 'image') {
+            mime = p.format === 'webp' ? 'image/webp' : 'image/jpeg';
+            shortMime = p.format === 'webp' ? 'WEBP' : 'JPEG';
+          } else if (p.encode === 'markdown') {
+            mime = 'text/markdown; charset=utf-8';
+            shortMime = 'MD';
+          } else if (p.encode === 'text' || p.encode === 'url') {
+            mime = 'text/plain; charset=utf-8';
+            shortMime = p.encode === 'url' ? 'URL' : 'TXT';
+          }
+        } else if (state.endpointId === 'templates') {
+          path = '/api/v1/templates';
+        } else if (state.endpointId === 'feed') {
+          path = '/api/v1/feed.xml';
+          if (p.template) queryPairs.push(['template', p.template]);
+          if (p.limit) queryPairs.push(['limit', p.limit]);
+          mime = 'application/rss+xml; charset=utf-8';
+          shortMime = 'RSS';
+        } else if (state.endpointId === 'static') {
+          path = '/static/' + p.staticFile;
+          mime = 'image/jpeg';
+          shortMime = 'JPEG';
+        }
+
+        var qs = queryPairs.map(function (pair) { return pair[0] + '=' + encodeURIComponent(pair[1]); }).join('&');
+        return {
+          path: path,
+          queryPairs: queryPairs,
+          url: BASE_ORIGIN + path + (qs ? '?' + qs : ''),
+          mime: mime,
+          shortMime: shortMime
+        };
+      }
+
+      function renderUrlStream(req) {
+        var stream = document.getElementById('urlDiffStream');
+        var html = '<span class="url-origin">' + escapeHtml(BASE_ORIGIN) + '</span>';
+
+        if (state.endpointId === 'static') {
+          var fileChanged = prevUrlState.path !== req.path && prevUrlState.path.indexOf('/static/') === 0;
+          html += '<span class="url-path">/static/</span>';
+          html += '<span class="url-param' + (fileChanged ? ' is-changed' : '') + '">' + escapeHtml(state.params.staticFile) + '</span>';
+        } else {
+          html += '<span class="url-path">' + escapeHtml(req.path) + '</span>';
+        }
+
+        var nextMap = {};
+        req.queryPairs.forEach(function (pair, idx) {
+          var k = pair[0];
+          var v = pair[1];
+          nextMap[k] = v;
+          var changed = prevUrlState.params[k] !== v;
+          html += '<span class="url-sep">' + (idx === 0 ? '?' : '&amp;') + '</span>';
+          html += '<span class="url-param' + (changed ? ' is-changed' : '') + '">' + escapeHtml(k + '=' + v) + '</span>';
+        });
+
+        prevUrlState = { path: req.path, params: nextMap };
+        stream.innerHTML = html;
+      }
+
+      function optPill(param, value, label, currentVal, disabled) {
+        var active = String(currentVal) === String(value) ? ' is-active' : '';
+        var dis = disabled ? ' disabled aria-disabled="true"' : '';
+        return '<button type="button" class="opt-pill mono' + active + '" data-action="set-param" data-param="' + param + '" data-value="' + escapeHtml(value) + '"' + dis + '>' + escapeHtml(label) + '</button>';
+      }
+
+      function lockChipHtml(tipKey) {
+        return '<span class="lock-icon-chip" data-tip-key="' + tipKey + '">' + ICONS.lock + '</span>';
+      }
+
+      function renderParameterRows() {
+        var p = state.params;
+        var container = document.getElementById('paramListContainer');
+        var rows = [];
+
+        if (state.endpointId === 'moyuren') {
+          var isJson = p.encode === 'json';
+          var isImgOrUrl = p.encode === 'image' || p.encode === 'url';
+
+          rows.push(
+            '<div class="param-row">' +
+              '<span class="param-key mono">' + ICONS.code + 'encode</span>' +
+              '<div class="param-options">' +
+                optPill('encode', 'json', 'json', p.encode, false) +
+                optPill('encode', 'image', 'image', p.encode, false) +
+                optPill('encode', 'url', 'url', p.encode, false) +
+                optPill('encode', 'text', 'text', p.encode, false) +
+                optPill('encode', 'markdown', 'markdown', p.encode, false) +
+              '</div>' +
+            '</div>'
+          );
+
+          rows.push(
+            '<div class="param-row">' +
+              '<span class="param-key mono">' + ICONS.layout + 'template</span>' +
+              '<div class="param-options">' +
+                optPill('template', '', 'auto', p.template, false) +
+                optPill('template', 'moyuren', 'moyuren', p.template, false) +
+                optPill('template', 'moyuren_cute', 'moyuren_cute', p.template, false) +
+              '</div>' +
+            '</div>'
+          );
+
+          rows.push(
+            '<div class="param-row">' +
+              '<span class="param-key mono">' + ICONS.cal + 'date</span>' +
+              '<div class="param-options">' +
+                optPill('date', '', 'today', p.date, false) +
+                optPill('date', SAMPLE_DATE, SAMPLE_DATE, p.date, false) +
+              '</div>' +
+            '</div>'
+          );
+
+          rows.push(
+            '<div class="param-row">' +
+              '<span class="param-key mono">' + ICONS.tree + 'detail</span>' +
+              '<div class="param-options">' +
+                optPill('detail', 'false', 'false', String(p.detail), !isJson) +
+                optPill('detail', 'true', 'true', String(p.detail), !isJson) +
+                (!isJson ? lockChipHtml('lock_json') : '') +
+              '</div>' +
+            '</div>'
+          );
+
+          rows.push(
+            '<div class="param-row">' +
+              '<span class="param-key mono">' + ICONS.img + 'format</span>' +
+              '<div class="param-options">' +
+                optPill('format', '', 'jpeg', p.format, !isImgOrUrl) +
+                optPill('format', 'webp', 'webp', p.format, !isImgOrUrl) +
+                (!isImgOrUrl ? lockChipHtml('lock_img') : '') +
+              '</div>' +
+            '</div>'
+          );
+
+          rows.push(
+            '<div class="param-row">' +
+              '<span class="param-key mono">' + ICONS.ruler + 'width</span>' +
+              '<div class="param-options">' +
+                optPill('width', '', '2382', p.width, !isImgOrUrl) +
+                optPill('width', '1200', '1200', p.width, !isImgOrUrl) +
+                optPill('width', '800', '800', p.width, !isImgOrUrl) +
+                (!isImgOrUrl ? lockChipHtml('lock_img') : '') +
+              '</div>' +
+            '</div>'
+          );
+        } else if (state.endpointId === 'templates') {
+          rows.push(
+            '<div class="param-row">' +
+              '<span class="param-key mono">' + ICONS.check + 'query</span>' +
+              '<div class="param-options"><span class="mini-chip mono">' + escapeHtml(t('no_params')) + '</span></div>' +
+            '</div>'
+          );
+        } else if (state.endpointId === 'feed') {
+          rows.push(
+            '<div class="param-row">' +
+              '<span class="param-key mono">' + ICONS.layout + 'template</span>' +
+              '<div class="param-options">' +
+                optPill('template', '', 'auto', p.template, false) +
+                optPill('template', 'moyuren', 'moyuren', p.template, false) +
+                optPill('template', 'moyuren_cute', 'moyuren_cute', p.template, false) +
+              '</div>' +
+            '</div>' +
+            '<div class="param-row">' +
+              '<span class="param-key mono">' + ICONS.hash + 'limit</span>' +
+              '<div class="param-options">' +
+                optPill('limit', '', '7', p.limit, false) +
+                optPill('limit', '1', '1', p.limit, false) +
+                optPill('limit', '14', '14', p.limit, false) +
+                optPill('limit', '30', '30', p.limit, false) +
+                optPill('limit', '60', '60', p.limit, false) +
+              '</div>' +
+            '</div>'
+          );
+        } else if (state.endpointId === 'static') {
+          rows.push(
+            '<div class="param-row">' +
+              '<span class="param-key mono">' + ICONS.file + 'filename</span>' +
+              '<div class="param-options">' +
+                optPill('staticFile', 'moyuren_20261211_090001.jpg', 'moyuren_20261211_090001.jpg', p.staticFile, false) +
+                optPill('staticFile', 'moyuren_cute_20261211_090002.jpg', 'moyuren_cute_20261211_090002.jpg', p.staticFile, false) +
+              '</div>' +
+            '</div>'
+          );
+        }
+
+        container.innerHTML = rows.join('');
+      }
+
+      /* Syntax-Highlighted JSON Renderer */
+      function syntaxHighlightJson(val, indent, foldKey) {
+        var pad = '  '.repeat(indent);
+        var innerPad = '  '.repeat(indent + 1);
+
+        if (val === null) return '<span class="syn-null">null</span>';
+        if (typeof val === 'boolean') return '<span class="syn-bool">' + val + '</span>';
+        if (typeof val === 'number') return '<span class="syn-num">' + val + '</span>';
+        if (typeof val === 'string') return '<span class="syn-str">"' + escapeHtml(val) + '"</span>';
+
+        if (Array.isArray(val)) {
+          if (val.length === 0) return '<span class="syn-punct">[]</span>';
+          var canFold = Boolean(foldKey && state.foldedKeys.hasOwnProperty(foldKey));
+          if (canFold && state.foldedKeys[foldKey]) {
+            return '<span class="syn-punct">[</span><button type="button" class="json-fold-btn mono" data-action="toggle-json-fold" data-key="' + foldKey + '">' + val.length + ' +</button><span class="syn-punct">]</span>';
+          }
+          var openBtn = canFold
+            ? '<button type="button" class="json-fold-btn mono" data-action="toggle-json-fold" data-key="' + foldKey + '">-</button>'
+            : '';
+          var arrItems = val.map(function (item) {
+            return innerPad + syntaxHighlightJson(item, indent + 1, null);
+          }).join('<span class="syn-punct">,</span>\n');
+          return '<span class="syn-punct">[</span>' + openBtn + '\n' + arrItems + '\n' + pad + '<span class="syn-punct">]</span>';
+        }
+
+        var keys = Object.keys(val);
+        if (keys.length === 0) return '<span class="syn-punct">{}</span>';
+        var objLines = keys.map(function (k) {
+          var childFold = state.foldedKeys.hasOwnProperty(k) ? k : null;
+          return innerPad + '<span class="syn-key">"' + escapeHtml(k) + '"</span><span class="syn-punct">: </span>' + syntaxHighlightJson(val[k], indent + 1, childFold);
+        }).join('<span class="syn-punct">,</span>\n');
+        return '<span class="syn-punct">{</span>\n' + objLines + '\n' + pad + '<span class="syn-punct">}</span>';
+      }
+
+      function buildStageCleanUrl() {
+        return BASE_ORIGIN + '/api/v1/moyuren?encode=image&template=' + encodeURIComponent(state.stage.template);
+      }
+
+      function buildRequestSnippetText(req) {
+        var isImg = req.mime.indexOf('image/') === 0;
+        var outExt = state.params.format === 'webp' ? 'webp' : 'jpg';
+        var alt = t('md_alt');
+
+        if (state.snippetLang === 'curl') {
+          return 'curl -fsSL "' + req.url + '"' + (isImg ? ' -o moyuren.' + outExt : '');
+        }
+        if (state.snippetLang === 'js') {
+          var reader = req.mime.indexOf('json') >= 0 ? 'json()' : (isImg ? 'blob()' : 'text()');
+          return 'const res = await fetch("' + req.url + '");\nconst data = await res.' + reader + ';';
+        }
+        if (state.snippetLang === 'python') {
+          return 'import httpx\n\nres = httpx.get("' + req.url + '", timeout=15.0)\n' +
+            (isImg ? 'open("moyuren.' + outExt + '", "wb").write(res.content)' : 'print(res.text)');
+        }
+        if (state.snippetLang === 'markdown') {
+          return '![' + alt + '](' + (isImg ? req.url : buildStageCleanUrl()) + ')';
+        }
+        return '<img src="' + (isImg ? req.url : buildStageCleanUrl()) + '" alt="' + alt + '" width="520" loading="lazy" />';
+      }
+
+      function buildResponsePayloadData(req) {
+        var p = state.params;
+        var tpl = p.template || 'moyuren';
+        var baseFile = tpl === 'moyuren_cute' ? 'moyuren_cute_20261211_090002.jpg' : 'moyuren_20261211_090001.jpg';
+        var ext = p.format === 'webp' ? '.webp' : '.jpg';
+        var wSuffix = p.width ? '_w' + p.width : '';
+        var variantFile = baseFile.replace('.jpg', wSuffix + ext);
+        var imgUrl = BASE_ORIGIN + '/static/' + baseFile;
+        var variantUrl = BASE_ORIGIN + '/static/' + variantFile;
+        var dt = p.date || SAMPLE_DATE;
+
+        if (state.endpointId === 'moyuren') {
+          if (p.encode === 'image') {
+            var rawImg = 'HTTP/2 200 OK\nContent-Type: ' + req.mime + '\nContent-Disposition: attachment; filename="' + variantFile + '"\nETag: W/"1796950802442"\n\n<Binary Image Stream>';
+            return { isJson: false, raw: rawImg, html: '<span class="syn-key">HTTP/2 200 OK</span>\n<span class="syn-key">Content-Type:</span> <span class="syn-str">' + escapeHtml(req.mime) + '</span>\n<span class="syn-key">Content-Disposition:</span> <span class="syn-str">attachment; filename="' + escapeHtml(variantFile) + '"</span>\n<span class="syn-key">ETag:</span> <span class="syn-str">W/"1796950802442"</span>\n\n<span class="syn-comment">&lt;Binary Image Stream&gt;</span>' };
+          }
+          if (p.encode === 'url') {
+            return { isJson: false, raw: variantUrl, html: '<span class="syn-str">' + escapeHtml(variantUrl) + '</span>' };
+          }
+          if (p.encode === 'text') {
+            var txt = '日期: ' + dt + '\n更新时间: 2026/12/11 09:00:02\n图片: ' + imgUrl;
+            return { isJson: false, raw: txt, html: escapeHtml(txt) };
+          }
+          if (p.encode === 'markdown') {
+            var md = '# 摸鱼日历 - ' + dt + '\n\n**更新时间**: 2026/12/11 09:00:02\n\n![摸鱼日历](' + imgUrl + ')';
+            return { isJson: false, raw: md, html: escapeHtml(md) };
+          }
+          if (!p.detail) {
+            var simpleObj = {
+              date: dt,
+              updated: '2026/12/11 09:00:02',
+              updated_at: 1796950802442,
+              image: imgUrl,
+              variants: [
+                { image: imgUrl.replace('.jpg', '.webp'), format: 'webp', width: 2382 },
+                { image: imgUrl.replace('.jpg', '_w1200.jpg'), format: 'jpeg', width: 1200 },
+                { image: imgUrl.replace('.jpg', '_w800.jpg'), format: 'jpeg', width: 800 }
+              ]
+            };
+            return { isJson: true, foldable: false, obj: simpleObj, raw: JSON.stringify(simpleObj, null, 2) };
+          }
+          var detailObj = {
+            date: dt,
+            updated: '2026/12/11 09:00:02',
+            updated_at: 1796950802442,
+            image: imgUrl,
+            variants: [{ image: imgUrl.replace('.jpg', '_w1200.jpg'), format: 'jpeg', width: 1200 }],
+            weekday: '星期五',
+            lunar_date: '冬月初三',
+            date_info: { year_month: '2026.12', day: '11', week_cn: '星期五', week_en: 'Fri', lunar_year: '丙午年', lunar_date: '冬月初三', zodiac: '马', constellation: '射手座', moon_phase: '残月', is_holiday: false },
+            weekend: { days_left: 1, is_weekend: false },
+            payday: { date: '2026-12-15', days_left: 4, is_today: false, day_of_month: 15 },
+            solar_term: { name: '冬至', name_en: 'Winter Solstice', days_left: 11, date: '2026-12-22', is_today: false },
+            guide: { yi: ['安床', '祭祀', '祈福', '求嗣'], ji: ['安门', '栽种', '作灶', '治病'] },
+            news_list: [
+              '中央气象台：12 日至 15 日，山西、山东等地有大到暴雪',
+              '中汽协：前 11 个月我国汽车出口量首次突破 1000 万辆'
+            ],
+            news_meta: { date: '2026-12-11', updated: '2026-12-11T05:31:00+08:00', updated_at: 1796938264988 },
+            holidays: [
+              { name: '冬至节', start_date: '2026-12-22', end_date: '2026-12-22', duration: 1, days_left: 11, is_legal_holiday: false, is_off_day: true },
+              { name: '元旦', start_date: '2027-01-01', end_date: '2027-01-03', duration: 3, days_left: 21, is_legal_holiday: true, is_off_day: true }
+            ],
+            stock_indices: {
+              items: [
+                { code: '000001', name: '上证指数', price: 3658.35, change: 23.28, change_pct: 0.64, trend: 'up', market: 'A', is_trading_day: true },
+                { code: 'HSI', name: '恒生指数', price: 22452.8, change: 9.51, change_pct: 0.04, trend: 'up', market: 'HK', is_trading_day: true },
+                { code: 'DJIA', name: '道琼斯', price: 50735.17, change: -3.63, change_pct: -0.01, trend: 'down', market: 'US', is_trading_day: true }
+              ],
+              updated: '2026/12/10 14:00:00',
+              trading_day: { A: true, HK: true, US: true },
+              is_stale: false
+            },
+            gold_price: { today_price: '192.5', sell_price: '282.5', unit: '元/克' },
+            daily_english: { word: 'resilient', phonetic: '/rɪˈzɪliənt/', translation: 'adj. 有弹性的；能迅速恢复的', collins: 3, oxford: true, tag: ['CET6', 'IELTS'] },
+            fun_content: { type: 'hitokoto', title: '一言', text: '患了中二病，等于有了一种信仰。' },
+            is_crazy_thursday: false,
+            kfc_content: null,
+            kfc_content_full: null,
+            is_stale: false,
+            source_date: '2026-12-11'
+          };
+          return { isJson: true, foldable: true, obj: detailObj, raw: JSON.stringify(detailObj, null, 2) };
+        }
+
+        if (state.endpointId === 'templates') {
+          var tplObj = {
+            data: [
+              { name: 'moyuren', description: '杂志风格版摸鱼日历', image: BASE_ORIGIN + '/static/moyuren_20261211_090001.jpg', show_daily_english: false, show_news: true },
+              { name: 'moyuren_cute', description: '棉花糖波普版摸鱼日历', image: BASE_ORIGIN + '/static/moyuren_cute_20261211_090002.jpg', show_daily_english: true, show_news: false }
+            ]
+          };
+          return { isJson: true, foldable: false, obj: tplObj, raw: JSON.stringify(tplObj, null, 2) };
+        }
+
+        if (state.endpointId === 'feed') {
+          var xml = '<?xml version="1.0" encoding="utf-8"?>\n<rss xmlns:atom="http://www.w3.org/2005/Atom" version="2.0">\n  <channel>\n    <title>摸鱼日历</title>\n    <link>' + BASE_ORIGIN + '</link>\n    <item>\n      <title>摸鱼日历 ' + SAMPLE_DATE + '</title>\n      <enclosure url="' + imgUrl + '" type="image/jpeg" length="812400" />\n    </item>\n  </channel>\n</rss>';
+          return { isJson: false, raw: xml, html: '<span class="syn-str">' + escapeHtml(xml) + '</span>' };
+        }
+
+        var rawStatic = 'HTTP/2 200 OK\nContent-Type: image/jpeg\n\n<Binary Image File: ' + p.staticFile + '>';
+        return { isJson: false, raw: rawStatic, html: '<span class="syn-key">HTTP/2 200 OK</span>\n<span class="syn-key">Content-Type:</span> <span class="syn-str">image/jpeg</span>\n\n<span class="syn-comment">&lt;Binary Image File: ' + escapeHtml(p.staticFile) + '&gt;</span>' };
+      }
+
+      /* ========================================================================
+         Render Panes
+         ======================================================================== */
+      var currentRawResponseText = '';
+
+      function renderSchemaPane() {
+        var isEn = state.lang === 'en';
+        var list = SCHEMA_CARDS.filter(function (c) {
+          if (state.compactOnly && !c.compact) return false;
+          return state.schemaFilter === 'all' || c.group === state.schemaFilter;
+        });
+
+        document.getElementById('compactOnlyBtn').classList.toggle('is-active', state.compactOnly);
+        document.querySelectorAll('[data-action="filter-schema"]').forEach(function (btn) {
+          btn.classList.toggle('is-active', btn.getAttribute('data-value') === state.schemaFilter);
+        });
+        syncPillGroup(document.getElementById('schemaFilterGroup'));
+
+        var html = list.map(function (c) {
+          var tip = isEn ? c.en : c.zh;
+          var catIcon = ICONS['cat_' + c.group] || ICONS.cat_core;
+          var hasSubs = c.subs && c.subs.length > 0;
+          var isOpen = state.activeSubfieldId === c.id;
+          var expandPart = hasSubs
+            ? '<button type="button" class="sub-expand-btn mono' + (isOpen ? ' is-open' : '') + '" data-action="toggle-subfields" data-value="' + c.id + '">' + (isOpen ? '-' : '+' + c.subs.length) + '</button>'
+            : '';
+
+          return (
+            '<div class="field-pill-box">' +
+              '<button type="button" class="field-chip mono" data-action="copy-path" data-value="' + c.key + '" data-tip="' + escapeHtml(tip) + '">' +
+                catIcon +
+                '<span>' + escapeHtml(c.key) + '</span>' +
+                '<span class="field-type-pill">' + escapeHtml(c.type) + '</span>' +
+              '</button>' +
+              expandPart +
+            '</div>'
+          );
+        }).join('');
+
+        document.getElementById('schemaCardsContainer').innerHTML = html;
+
+        var activeCard = list.find(function (c) { return c.id === state.activeSubfieldId; });
+        var subBox = document.getElementById('activeSubfieldContainer');
+        if (activeCard && activeCard.subs) {
+          subBox.innerHTML =
+            '<div class="subfield-bar">' +
+              activeCard.subs.map(function (sp) {
+                return '<button type="button" class="opt-pill mono" data-action="copy-path" data-value="' + sp + '">' + escapeHtml(sp) + '</button>';
+              }).join('') +
+            '</div>';
+        } else {
+          subBox.innerHTML = '';
+        }
+      }
+
+      function renderHeadersPane() {
+        document.querySelectorAll('[data-action="set-header-scene"]').forEach(function (btn) {
+          btn.classList.toggle('is-active', btn.getAttribute('data-value') === state.headerScene);
+        });
+        syncPillGroup(document.getElementById('headerScenarioGroup'));
+
+        var rows = HEADER_SCENES[state.headerScene] || HEADER_SCENES.today;
+        document.getElementById('headersTableContainer').innerHTML = rows.map(function (r) {
+          var fullLine = r.key + ': ' + r.val;
+          return (
+            '<div class="kv-row">' +
+              '<span class="kv-key mono">' + escapeHtml(r.key) + '</span>' +
+              '<span class="kv-val mono">' + escapeHtml(r.val) + '</span>' +
+              '<div style="display:flex;align-items:center;gap:5px;">' +
+                '<span class="mini-chip mono">' + escapeHtml(r.badge) + '</span>' +
+                '<button type="button" class="icon-btn" style="width:26px;height:26px;" data-action="copy-raw" data-value="' + escapeHtml(fullLine) + '" aria-label="Copy Header">' +
+                  '<span class="copy-stage" aria-hidden="true">' +
+                    '<svg class="icon icon-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>' +
+                    '<svg class="icon icon-check" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg>' +
+                  '</span>' +
+                '</button>' +
+              '</div>' +
+            '</div>'
+          );
+        }).join('');
+      }
+
+      function renderStatusPane() {
+        var isEn = state.lang === 'en';
+        document.querySelectorAll('[data-action="filter-status"]').forEach(function (btn) {
+          btn.classList.toggle('is-active', btn.getAttribute('data-value') === state.statusFilter);
+        });
+        syncPillGroup(document.getElementById('statusFilterGroup'));
+
+        var filtered = STATUS_SPECS.filter(function (s) {
+          return state.statusFilter === 'all' || s.group === state.statusFilter;
+        });
+
+        var activeSpec = STATUS_SPECS.find(function (s) { return s.code === state.selectedStatusCode; }) || filtered[0] || STATUS_SPECS[0];
+        if (filtered.indexOf(activeSpec) === -1 && filtered.length > 0) {
+          activeSpec = filtered[0];
+          state.selectedStatusCode = activeSpec.code;
+        }
+
+        document.getElementById('statusListContainer').innerHTML = filtered.map(function (s) {
+          var active = s.code === activeSpec.code ? ' is-active' : '';
+          var tip = s.http + ' · ' + (isEn ? s.en : s.zh);
+          return (
+            '<button type="button" class="code-chip-btn mono' + active + '" data-action="select-status" data-value="' + s.code + '" data-tip="' + escapeHtml(tip) + '">' +
+              '<span class="status-dot ' + s.dot + '"></span>' +
+              '<span>' + escapeHtml(s.code) + '</span>' +
+            '</button>'
+          );
+        }).join('');
+
+        var httpBadge = document.getElementById('activeStatusHttpBadge');
+        httpBadge.textContent = activeSpec.http;
+        httpBadge.className = 'status-code-badge mono ' + activeSpec.cls;
+        document.getElementById('activeStatusNoteChip').textContent = isEn ? activeSpec.en : activeSpec.zh;
+        document.getElementById('activeStatusHeaderChip').textContent = activeSpec.header;
+
+        var pre = document.getElementById('statusDetailPre');
+        if (activeSpec.body) {
+          pre.innerHTML = syntaxHighlightJson(activeSpec.body, 0, null);
+          pre.setAttribute('data-raw-json', JSON.stringify(activeSpec.body, null, 2));
+        } else {
+          pre.innerHTML = '<span class="syn-comment">' + escapeHtml(activeSpec.rawBody || '') + '</span>';
+          pre.setAttribute('data-raw-json', activeSpec.rawBody || '');
+        }
+      }
+
+      function renderApiWorkspace(animatePanels) {
+        document.querySelectorAll('[data-action="select-endpoint"]').forEach(function (btn) {
+          btn.classList.toggle('is-active', btn.getAttribute('data-value') === state.endpointId);
+        });
+        syncPillGroup(document.getElementById('endpointNavGroup'));
+
+        var req = buildCurrentRequest();
+        renderUrlStream(req);
+        renderParameterRows();
+
+        document.querySelectorAll('[data-action="set-snippet-lang"]').forEach(function (btn) {
+          btn.classList.toggle('is-active', btn.getAttribute('data-value') === state.snippetLang);
+        });
+        syncPillGroup(document.getElementById('snippetLangGroup'));
+
+        var reqPre = document.getElementById('requestCodePre');
+        reqPre.textContent = buildRequestSnippetText(req);
+
+        document.querySelectorAll('[data-action="set-res-tab"]').forEach(function (btn) {
+          btn.classList.toggle('is-active', btn.getAttribute('data-value') === state.resTab);
+        });
+        syncPillGroup(document.getElementById('responseTabGroup'));
+
+        var isSampleTab = state.resTab === 'sample';
+        document.getElementById('sampleToolsCluster').style.display = isSampleTab ? 'flex' : 'none';
+        document.getElementById('paneSample').hidden = !isSampleTab;
+        document.getElementById('paneSchema').hidden = state.resTab !== 'schema';
+        document.getElementById('paneHeaders').hidden = state.resTab !== 'headers';
+        document.getElementById('paneStatus').hidden = state.resTab !== 'status';
+
+        document.getElementById('responseMimeChip').textContent = req.shortMime;
+        var payload = buildResponsePayloadData(req);
+        currentRawResponseText = payload.raw;
+
+        document.getElementById('toggleJsonFoldBtn').hidden = !(payload.isJson && payload.foldable);
+
+        var samplePre = document.getElementById('responseSamplePre');
+        samplePre.innerHTML = payload.isJson ? syntaxHighlightJson(payload.obj, 0, null) : payload.html;
+
+        renderSchemaPane();
+        renderHeadersPane();
+        renderStatusPane();
+
+        if (animatePanels) {
+          var activePane = isSampleTab ? samplePre : document.getElementById('pane' + state.resTab.charAt(0).toUpperCase() + state.resTab.slice(1));
+          triggerMorph([
+            { el: reqPre, delay: '0ms' },
+            { el: activePane, delay: '30ms' }
+          ]);
+        }
+      }
+
+      /* ========================================================================
+         Live Render Showcase
+         ======================================================================== */
+      function initPointerSpotlight() {
+        var frame = document.getElementById('showcaseFrame');
+        var rafId = 0;
+        frame.addEventListener('pointermove', function (e) {
+          if (rafId) return;
+          rafId = requestAnimationFrame(function () {
+            var rect = frame.getBoundingClientRect();
+            frame.style.setProperty('--spot-x', (e.clientX - rect.left) + 'px');
+            frame.style.setProperty('--spot-y', (e.clientY - rect.top) + 'px');
+            rafId = 0;
+          });
+        }, { passive: true });
+      }
+
+      function renderStage() {
+        var cleanUrl = buildStageCleanUrl();
+        var liveSrc = state.stage.bust ? (cleanUrl + '&_t=' + state.stage.bust) : cleanUrl;
+        var viewport = document.getElementById('showcaseViewport');
+        var img = document.getElementById('stageLiveImg');
+        var lbImg = document.getElementById('lightboxImg');
+
+        document.getElementById('stageDownloadLink').href = cleanUrl;
+        document.getElementById('lightboxDownloadLink').href = cleanUrl;
+        viewport.classList.toggle('is-contain', state.stage.fitMode === 'contain');
+        viewport.classList.toggle('is-scroll', state.stage.fitMode === 'scroll');
+
+        document.querySelectorAll('[data-action="stage-template"]').forEach(function (btn) {
+          btn.classList.toggle('is-active', btn.getAttribute('data-value') === state.stage.template);
+        });
+        syncPillGroup(document.getElementById('stageTplGroup'));
+        syncPillGroup(document.getElementById('lbTplGroup'));
+
+        document.querySelectorAll('[data-action="stage-fit"]').forEach(function (btn) {
+          btn.classList.toggle('is-active', btn.getAttribute('data-value') === state.stage.fitMode);
+        });
+        syncPillGroup(document.getElementById('stageFitGroup'));
+
+        if (img.getAttribute('data-target-src') !== liveSrc) {
+          img.setAttribute('data-target-src', liveSrc);
+          state.stage.fallbackTier = 0;
+          img.classList.remove('is-ready');
+          viewport.classList.remove('is-loaded');
+          img.src = liveSrc;
+          lbImg.src = liveSrc;
+        }
+
+        document.getElementById('lightboxModal').classList.toggle('is-open', state.stage.lightboxOpen);
+        lbImg.style.width = Math.round(540 * state.stage.lightboxZoom) + 'px';
+        document.querySelectorAll('[data-action="lightbox-zoom"]').forEach(function (btn) {
+          btn.classList.toggle('is-active', Number(btn.getAttribute('data-value')) === state.stage.lightboxZoom);
+        });
+        syncPillGroup(document.getElementById('lbZoomGroup'));
+      }
+
+      function applyI18nStatic() {
+        document.documentElement.setAttribute('lang', state.lang === 'en' ? 'en' : 'zh-CN');
+        document.title = t('page_title');
+        document.getElementById('langZhBtn').classList.toggle('is-active', state.lang === 'zh');
+        document.getElementById('langEnBtn').classList.toggle('is-active', state.lang === 'en');
+        syncPillGroup(document.getElementById('langPillGroup'));
+
+        document.querySelectorAll('[data-i18n]').forEach(function (el) {
+          var key = el.getAttribute('data-i18n');
+          if (key) el.textContent = t(key);
+        });
+      }
+
+      var stageImgEl = document.getElementById('stageLiveImg');
+      var lbImgEl = document.getElementById('lightboxImg');
+      var stageViewportEl = document.getElementById('showcaseViewport');
+
+      stageImgEl.addEventListener('load', function () {
+        stageViewportEl.classList.add('is-loaded');
+        stageImgEl.classList.add('is-ready');
+        var dims = stageImgEl.naturalWidth + '×' + stageImgEl.naturalHeight;
+        document.getElementById('stageDimMeta').textContent = dims;
+        document.getElementById('lightboxMetaChip').textContent = state.stage.template + ' · ' + dims;
+      });
+
+      stageImgEl.addEventListener('error', function () {
+        if (state.stage.fallbackTier === 0 && state.stage.template === 'moyuren') {
+          state.stage.fallbackTier = 1;
+          stageImgEl.src = MIRROR_LATEST_JPG;
+          lbImgEl.src = MIRROR_LATEST_JPG;
+          return;
+        }
+        if (state.stage.fallbackTier < 2) {
+          state.stage.fallbackTier = 2;
+          var snap = FALLBACK_SNAPSHOTS[state.stage.template] || FALLBACK_SNAPSHOTS.moyuren;
+          stageImgEl.src = snap;
+          lbImgEl.src = snap;
+          return;
+        }
+        stageViewportEl.classList.add('is-loaded');
+        stageImgEl.classList.add('is-ready');
+      });
+
+      stageImgEl.addEventListener('click', function () {
+        state.stage.lightboxOpen = true;
+        renderStage();
+        requestAnimationFrame(syncAllPills);
+      });
+
+      document.getElementById('lightboxStageBackdrop').addEventListener('click', function (ev) {
+        if (ev.target.id === 'lightboxStageBackdrop') {
+          state.stage.lightboxOpen = false;
+          renderStage();
+        }
+      });
+
+      document.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Escape' && state.stage.lightboxOpen) {
+          state.stage.lightboxOpen = false;
+          renderStage();
+        }
+      });
+
+      /* ========================================================================
+         Delegated Action Router
+         ======================================================================== */
+      document.addEventListener('click', function (ev) {
+        var btn = ev.target.closest('button[data-action]');
+        if (!btn || btn.disabled) return;
+
+        var action = btn.getAttribute('data-action');
+        var val = btn.getAttribute('data-value') || '';
+
+        if (action === 'set-theme') {
+          switchThemeAnimated(val === 'light' ? 'light' : 'dark', ev);
+          return;
+        }
+
+        if (action === 'set-lang') {
+          state.lang = val === 'en' ? 'en' : 'zh';
+          try { localStorage.setItem('moyuren_modern_lang', state.lang); } catch (e) {}
+          applyI18nStatic();
+          renderApiWorkspace(false);
+          requestAnimationFrame(syncAllPills);
+          return;
+        }
+
+        if (action === 'select-endpoint') {
+          if (state.endpointId === val) return;
+          state.endpointId = val;
+          renderApiWorkspace(true);
+          return;
+        }
+
+        if (action === 'set-param') {
+          var param = btn.getAttribute('data-param');
+          if (!param) return;
+          if (param === 'detail') {
+            state.params.detail = val === 'true';
+          } else {
+            state.params[param] = val;
+          }
+          if (param === 'template' && (val === 'moyuren' || val === 'moyuren_cute')) {
+            state.stage.template = val;
+            renderStage();
+          }
+          renderApiWorkspace(true);
+          return;
+        }
+
+        if (action === 'reset-params') {
+          state.params.encode = 'json';
+          state.params.template = '';
+          state.params.date = '';
+          state.params.detail = false;
+          state.params.format = '';
+          state.params.width = '';
+          state.params.limit = '';
+          renderApiWorkspace(true);
+          showToast(t('toast_reset'));
+          return;
+        }
+
+        if (action === 'copy-url') {
+          triggerCopy(buildCurrentRequest().url, 'URL', btn);
+          return;
+        }
+
+        if (action === 'set-snippet-lang') {
+          state.snippetLang = val;
+          renderApiWorkspace(false);
+          triggerMorph([{ el: document.getElementById('requestCodePre'), delay: '0ms' }]);
+          return;
+        }
+
+        if (action === 'copy-snippet') {
+          triggerCopy(document.getElementById('requestCodePre').textContent, state.snippetLang.toUpperCase(), btn);
+          return;
+        }
+
+        if (action === 'set-res-tab') {
+          if (state.resTab === val) return;
+          state.resTab = val;
+          renderApiWorkspace(true);
+          requestAnimationFrame(syncAllPills);
+          return;
+        }
+
+        if (action === 'toggle-json-fold') {
+          var foldKey = btn.getAttribute('data-key');
+          if (foldKey && state.foldedKeys.hasOwnProperty(foldKey)) {
+            state.foldedKeys[foldKey] = !state.foldedKeys[foldKey];
+            renderApiWorkspace(false);
+          }
+          return;
+        }
+
+        if (action === 'toggle-all-folds') {
+          state.allExpanded = !state.allExpanded;
+          var targetFold = !state.allExpanded;
+          Object.keys(state.foldedKeys).forEach(function (k) { state.foldedKeys[k] = targetFold; });
+          renderApiWorkspace(false);
+          return;
+        }
+
+        if (action === 'copy-sample') {
+          triggerCopy(currentRawResponseText, 'Body', btn);
+          return;
+        }
+
+        if (action === 'filter-schema') {
+          state.schemaFilter = val;
+          renderSchemaPane();
+          return;
+        }
+
+        if (action === 'toggle-compact-schema') {
+          state.compactOnly = !state.compactOnly;
+          renderSchemaPane();
+          return;
+        }
+
+        if (action === 'toggle-subfields') {
+          state.activeSubfieldId = state.activeSubfieldId === val ? '' : val;
+          renderSchemaPane();
+          return;
+        }
+
+        if (action === 'copy-path') {
+          triggerCopy(val, val, btn);
+          return;
+        }
+
+        if (action === 'set-header-scene') {
+          state.headerScene = val;
+          renderHeadersPane();
+          triggerMorph([{ el: document.getElementById('headersTableContainer'), delay: '0ms' }]);
+          return;
+        }
+
+        if (action === 'filter-status') {
+          state.statusFilter = val;
+          renderStatusPane();
+          return;
+        }
+
+        if (action === 'select-status') {
+          state.selectedStatusCode = val;
+          renderStatusPane();
+          triggerMorph([{ el: document.getElementById('statusDetailPre'), delay: '0ms' }]);
+          return;
+        }
+
+        if (action === 'copy-status-json') {
+          var rawJson = document.getElementById('statusDetailPre').getAttribute('data-raw-json') || '';
+          triggerCopy(rawJson, state.selectedStatusCode, btn);
+          return;
+        }
+
+        if (action === 'stage-template') {
+          state.stage.template = val;
+          renderStage();
+          return;
+        }
+
+        if (action === 'stage-fit') {
+          state.stage.fitMode = val;
+          renderStage();
+          return;
+        }
+
+        if (action === 'refresh-stage') {
+          var icon = document.getElementById('refreshStageIcon');
+          icon.classList.remove('icon-spin-once');
+          void icon.offsetWidth;
+          icon.classList.add('icon-spin-once');
+          state.stage.bust = Date.now();
+          renderStage();
+          showToast(t('toast_refreshed'));
+          return;
+        }
+
+        if (action === 'open-lightbox') {
+          state.stage.lightboxOpen = true;
+          renderStage();
+          requestAnimationFrame(syncAllPills);
+          return;
+        }
+
+        if (action === 'close-lightbox') {
+          state.stage.lightboxOpen = false;
+          renderStage();
+          return;
+        }
+
+        if (action === 'lightbox-zoom') {
+          state.stage.lightboxZoom = Number(val) || 1;
+          renderStage();
+          return;
+        }
+
+        if (action === 'copy-stage-url') {
+          triggerCopy(buildStageCleanUrl(), 'URL', btn);
+          return;
+        }
+
+        if (action === 'copy-stage-md') {
+          triggerCopy('![' + t('md_alt') + '](' + buildStageCleanUrl() + ')', 'MD', btn);
+          return;
+        }
+
+        if (action === 'copy-stage-html') {
+          triggerCopy('<img src="' + buildStageCleanUrl() + '" alt="' + t('md_alt') + '" width="520" loading="lazy" />', 'HTML', btn);
+          return;
+        }
+
+        if (action === 'copy-raw') {
+          triggerCopy(val, '', btn);
+        }
+      });
+
+      /* Initial Boot */
+      applyThemeDOM();
+      applyI18nStatic();
+      renderStage();
+      renderApiWorkspace(false);
+      initPillGroups();
+      initPointerSpotlight();
+    })();
+  </script>
+</body>
+</html>
