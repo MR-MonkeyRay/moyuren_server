@@ -2,8 +2,9 @@
 
 import asyncio
 import logging
+import re
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, cast
 
@@ -27,6 +28,7 @@ from app.services.daily_cache import DailyCache
 from app.services.variants import generate_variants
 
 INFLIGHT_WAIT_TIMEOUT_SEC = 90
+_IMAGE_TIMESTAMP_PATTERN = re.compile(r"_(\d{8}_\d{6})\.jpg$")
 
 # 保留后台清理任务的引用，直到完成回调将其释放。
 _cleanup_tasks: set[asyncio.Task[None]] = set()
@@ -61,6 +63,15 @@ def _cached_image_exists(images_dir: Path, filename: str) -> bool:
         return image_path.resolve().parent == images_dir.resolve() and image_path.is_file()
     except (OSError, ValueError):
         return False
+
+
+def _image_snapshot_time(filename: object) -> datetime:
+    """解析图片文件名中的业务快照时间（同一轮生成的图片相同）；无法解析时视为最旧。"""
+    match = _IMAGE_TIMESTAMP_PATTERN.search(filename) if isinstance(filename, str) else None
+    try:
+        return datetime.strptime(match[1], "%Y%m%d_%H%M%S") if match else datetime.min
+    except ValueError:
+        return datetime.min
 
 
 def _read_latest_filename(data_file: Path, template_name: str | None = None) -> str | None:
@@ -307,17 +318,28 @@ class ImageGenerator:
         deadline = asyncio.get_running_loop().time() + INFLIGHT_WAIT_TIMEOUT_SEC
         while self._task is not None and not self._task.done():
             task = self._task
-            covered = template_name is None or template_name in self._templates
+            # 全模板请求须由在途任务覆盖全部已配置模板，否则等其结束后另起一轮
+            targets = (
+                frozenset((template_name,)) if template_name
+                else frozenset(item.name for item in app.state.config.get_templates_config().items)
+            )
+            covered = targets <= self._templates
             wait_timeout = asyncio.timeout_at(deadline)
             try:
                 # shield 保证单个等待方断连或超时退出时，不取消其他请求正在共享的底层生成任务
                 async with wait_timeout:
                     result = await asyncio.shield(task)
             except TimeoutError as exc:
-                if not wait_timeout.expired():
+                if wait_timeout.expired():
+                    app.state.logger.info("Image generation wait timed out (in-process)")
+                    raise GenerationBusyError("Image generation wait timed out") from exc
+                if covered:
                     raise
-                app.state.logger.info("Image generation wait timed out (in-process)")
-                raise GenerationBusyError("Image generation wait timed out") from exc
+                continue
+            except Exception:
+                if covered:
+                    raise
+                continue
             if covered:
                 return result
 
@@ -455,17 +477,27 @@ class ImageGenerator:
                 now = now_business()
                 business_date = now.date()
                 pre_cached: dict[str, str] = {}
-                # 拿到跨进程锁后二次检查：若其他进程或前序任务刚在 10 秒内落盘，直接复用已有图片，仅补渲缺失模板
+                # 拿到跨进程锁后二次检查：若其他进程或前序任务刚在 10 秒内落盘，直接复用最新一轮的图片，仅补渲缺失或属于更早轮次的模板。
+                # 轮次按文件名中的快照时间区分，不看文件写入时间：单轮渲染可能超过 10 秒，先出的图不应被当成旧图
                 today_str = business_date.isoformat()
                 data_file = data_dir / f"{today_str}.json"
                 if data_file.exists():
                     data = _read_data_file(data_file)
                     if data and _is_recently_updated(data, threshold_sec=10):
+                        images = data.get("images")
+                        latest = max(
+                            map(_image_snapshot_time, images.values() if isinstance(images, dict) else ()),
+                            default=datetime.min,
+                        )
                         cached_results: dict[str, str] = {}
                         missing_templates = []
                         for t in templates_to_render:
                             fn = _read_latest_filename(data_file, t.name)
-                            if fn and _cached_image_exists(images_dir, fn):
+                            if (
+                                fn
+                                and latest - _image_snapshot_time(fn) < timedelta(seconds=10)
+                                and _cached_image_exists(images_dir, fn)
+                            ):
                                 cached_results[t.name] = fn
                             else:
                                 missing_templates.append(t)
@@ -475,7 +507,7 @@ class ImageGenerator:
                                 len(templates_to_render),
                             )
                             return cached_results
-                        # 仅渲染缺失的模板，保留已缓存的结果
+                        # 仅渲染缺失或陈旧的模板，保留已缓存的结果
                         templates_to_render = missing_templates
                         pre_cached = cached_results
                         logger.info(

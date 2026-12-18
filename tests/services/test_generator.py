@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import os
 from contextlib import asynccontextmanager
 from datetime import datetime, time, timezone
 from pathlib import Path
@@ -363,10 +364,42 @@ class TestImageGeneratorSingleFlight:
         assert results == [failure, failure]
 
     @pytest.mark.asyncio
-    async def test_all_template_call_joins_named_generation(self) -> None:
-        """全模板调用加入已运行的指定模板生成任务。"""
+    async def test_all_template_call_waits_for_partial_named_generation(self) -> None:
+        """在途单模板未覆盖全部配置模板时，全模板调用等待其结束后再发起全量生成。"""
         generator = ImageGenerator()
-        app = self._build_app(generator)
+        app = self._build_app(generator, names=("moyuren", "cute"))
+        started = asyncio.Event()
+        release = asyncio.Event()
+        calls: list[str | None] = []
+
+        async def run(
+            _app: object, template_name: str | None, _trigger: str
+        ) -> dict[str, str]:
+            calls.append(template_name)
+            if template_name == "moyuren":
+                started.set()
+                await release.wait()
+                return {"moyuren": "moyuren.jpg"}
+            return {"moyuren": "moyuren_full.jpg", "cute": "cute_full.jpg"}
+
+        with patch.object(generator, "_generate_and_save_image", side_effect=run):
+            creator = asyncio.create_task(generator.generate(app, "moyuren"))
+            await started.wait()
+            waiter = asyncio.create_task(generator.generate(app))
+            await asyncio.sleep(0)
+            assert calls == ["moyuren"]
+            release.set()
+            creator_result, waiter_result = await asyncio.gather(creator, waiter)
+
+        assert calls == ["moyuren", None]
+        assert creator_result == {"moyuren": "moyuren.jpg"}
+        assert waiter_result == {"moyuren": "moyuren_full.jpg", "cute": "cute_full.jpg"}
+
+    @pytest.mark.asyncio
+    async def test_all_template_call_joins_named_generation_when_all_covered(self) -> None:
+        """仅配置单个模板时，在途单模板任务已覆盖全部配置，全模板调用可直接复用。"""
+        generator = ImageGenerator()
+        app = self._build_app(generator, names=("moyuren",))
         started = asyncio.Event()
         release = asyncio.Event()
 
@@ -384,6 +417,120 @@ class TestImageGeneratorSingleFlight:
 
         assert creator_result is waiter_result
         generate.assert_awaited_once_with(app, "moyuren", "manual")
+
+    @pytest.mark.parametrize(
+        "failure",
+        [StorageError("single failed"), TimeoutError("upstream timeout")],
+    )
+    @pytest.mark.asyncio
+    async def test_uncovered_all_template_runs_after_named_failure(
+        self, failure: Exception
+    ) -> None:
+        """在途单模板抛出普通异常或内部超时时，已覆盖等待方收到异常，未覆盖全量方继续发起全量生成。"""
+        generator = ImageGenerator()
+        app = self._build_app(generator, names=("moyuren", "cute"))
+        started = asyncio.Event()
+        release = asyncio.Event()
+        calls: list[str | None] = []
+
+        async def run(
+            _app: object, template_name: str | None, _trigger: str
+        ) -> dict[str, str]:
+            calls.append(template_name)
+            if template_name == "moyuren":
+                started.set()
+                await release.wait()
+                raise failure
+            return {"moyuren": "moyuren_ok.jpg", "cute": "cute_ok.jpg"}
+
+        with patch.object(generator, "_generate_and_save_image", side_effect=run):
+            creator = asyncio.create_task(generator.generate(app, "moyuren"))
+            await started.wait()
+            covered_waiter = asyncio.create_task(generator.generate(app, "moyuren"))
+            full_waiter = asyncio.create_task(generator.generate(app))
+            await asyncio.sleep(0)
+            release.set()
+            creator_res, covered_res, full_res = await asyncio.gather(
+                creator, covered_waiter, full_waiter, return_exceptions=True
+            )
+
+        assert creator_res is failure
+        assert covered_res is failure
+        assert full_res == {"moyuren": "moyuren_ok.jpg", "cute": "cute_ok.jpg"}
+        assert calls == ["moyuren", None]
+
+    @pytest.mark.parametrize("named_fails", [False, True])
+    @pytest.mark.asyncio
+    async def test_multiple_queued_all_template_calls_coalesce(
+        self, named_fails: bool
+    ) -> None:
+        """在途单模板任务结束后（无论成功或失败），多个排队的全模板请求合并为一次全量生成。"""
+        generator = ImageGenerator()
+        app = self._build_app(generator, names=("moyuren", "cute"))
+        started = asyncio.Event()
+        release = asyncio.Event()
+        calls: list[str | None] = []
+
+        async def run(
+            _app: object, template_name: str | None, _trigger: str
+        ) -> dict[str, str]:
+            calls.append(template_name)
+            if template_name == "moyuren":
+                started.set()
+                await release.wait()
+                if named_fails:
+                    raise StorageError("named failed")
+                return {"moyuren": "moyuren.jpg"}
+            await asyncio.sleep(0)
+            return {"moyuren": "moyuren_all.jpg", "cute": "cute_all.jpg"}
+
+        with patch.object(generator, "_generate_and_save_image", side_effect=run):
+            creator = asyncio.create_task(generator.generate(app, "moyuren"))
+            await started.wait()
+            queued_full = [asyncio.create_task(generator.generate(app)) for _ in range(4)]
+            await asyncio.sleep(0)
+            release.set()
+            creator_res, *full_results = await asyncio.gather(
+                creator, *queued_full, return_exceptions=True
+            )
+
+        assert calls == ["moyuren", None]
+        if named_fails:
+            assert isinstance(creator_res, StorageError)
+        else:
+            assert creator_res == {"moyuren": "moyuren.jpg"}
+        assert all(result is full_results[0] for result in full_results)
+        assert full_results[0] == {"moyuren": "moyuren_all.jpg", "cute": "cute_all.jpg"}
+
+    @pytest.mark.asyncio
+    async def test_uncovered_waiter_propagates_cancellation_and_wait_timeout(self) -> None:
+        """未覆盖等待方不会吞掉任务取消，且依然遵守 INFLIGHT_WAIT_TIMEOUT_SEC 等待上限。"""
+        generator = ImageGenerator()
+        app = self._build_app(generator, names=("moyuren", "cute"))
+        started = asyncio.Event()
+
+        async def hang(*args: object, **kwargs: object) -> dict[str, str]:
+            started.set()
+            await asyncio.Event().wait()
+            return {}
+
+        with patch.object(generator, "_generate_and_save_image", side_effect=hang):
+            creator = asyncio.create_task(generator.generate(app, "moyuren"))
+            await started.wait()
+            with (
+                patch("app.services.generator.INFLIGHT_WAIT_TIMEOUT_SEC", 0.01),
+                pytest.raises(GenerationBusyError) as exc_info,
+            ):
+                await generator.generate(app)
+            assert isinstance(exc_info.value.__cause__, TimeoutError)
+
+            uncovered = asyncio.create_task(generator.generate(app))
+            await asyncio.sleep(0)
+            await generator.shutdown()
+            with pytest.raises(asyncio.CancelledError):
+                await uncovered
+            with pytest.raises(asyncio.CancelledError):
+                await creator
 
     @pytest.mark.asyncio
     async def test_uncovered_template_runs_after_current_generation(self) -> None:
@@ -1638,3 +1785,215 @@ class TestGenerateAndSaveImageNormalFlow:
         update_spy.assert_awaited_once()
         stored = DailyDataFile.load(cache_dir / "data" / "2026-02-05.json")
         assert stored.images == results
+
+    @pytest.mark.asyncio
+    async def test_debounce_rerenders_stale_template_after_single_template_update(
+        self, tmp_path: Path
+    ) -> None:
+        """单模板刚更新后立即全量生成时，只复用最新一轮的图片，并补渲属于更早轮次的其余模板。"""
+        from datetime import date
+
+        now_ts = 1_700_000_100.0
+        cache_dir = tmp_path / "cache"
+        data_dir = cache_dir / "data"
+        images_dir = cache_dir / "images"
+        data_dir.mkdir(parents=True, exist_ok=True)
+        images_dir.mkdir(parents=True, exist_ok=True)
+        business_date = date(2026, 2, 5)
+        data_file = data_dir / f"{business_date.isoformat()}.json"
+        data_file.write_text(
+            json.dumps({
+                "date": business_date.isoformat(),
+                "updated": "2026/02/05 12:00:00",
+                "updated_at": int((now_ts - 2) * 1000),
+                "images": {
+                    "moyuren": "moyuren_20260205_115958.jpg",
+                    "moyuren_cute": "moyuren_cute_20260205_060000.jpg",
+                },
+            }),
+            encoding="utf-8",
+        )
+        fresh_img = images_dir / "moyuren_20260205_115958.jpg"
+        stale_img = images_dir / "moyuren_cute_20260205_060000.jpg"
+        fresh_img.write_bytes(b"fresh")
+        stale_img.write_bytes(b"stale")
+
+        templates_config = MagicMock()
+        templates_config.items = [
+            SimpleNamespace(name="moyuren"),
+            SimpleNamespace(name="moyuren_cute"),
+        ]
+        config = MagicMock()
+        config.paths = SimpleNamespace(cache_dir=str(cache_dir))
+        config.get_templates_config.return_value = templates_config
+
+        rendered_templates: list[str] = []
+
+        async def fake_render(
+            _data: dict[str, Any], template_name: str, *, now: datetime
+        ) -> str:
+            rendered_templates.append(template_name)
+            fname = f"{template_name}_new.jpg"
+            (images_dir / fname).write_bytes(b"new")
+            return fname
+
+        data_computer = MagicMock()
+        data_computer.compute.return_value = {"date": {"week_cn": "星期四"}}
+        image_renderer = SimpleNamespace(render=AsyncMock(side_effect=fake_render))
+        app = _build_app(
+            config,
+            _build_services(
+                data_computer=data_computer,
+                image_renderer=image_renderer,
+                cache_cleaner=MagicMock(),
+            ),
+            MagicMock(),
+        )
+
+        @asynccontextmanager
+        async def _fake_file_lock(*args: object, **kwargs: object) -> AsyncIterator[None]:
+            yield
+
+        with (
+            patch("app.services.generator.time.time", return_value=now_ts),
+            patch("app.services.generator.async_file_lock", new=_fake_file_lock),
+            patch(
+                "app.services.generator.now_business",
+                return_value=datetime.combine(business_date, time(12), tzinfo=timezone.utc),
+            ),
+            patch(
+                "app.services.generator._fetch_all_data_parallel",
+                new=AsyncMock(return_value={}),
+            ),
+            patch("app.services.generator.generate_variants", return_value=[]),
+            patch("app.services.generator._update_data_file", new=AsyncMock()),
+            patch("app.services.generator._schedule_cache_cleanup"),
+        ):
+            results = await generate_and_save_image(app)
+
+        assert rendered_templates == ["moyuren_cute"]
+        assert results == {
+            "moyuren": "moyuren_20260205_115958.jpg",
+            "moyuren_cute": "moyuren_cute_new.jpg",
+        }
+
+    @pytest.mark.asyncio
+    async def test_debounce_reuses_slow_batch_until_json_expires(
+        self, tmp_path: Path
+    ) -> None:
+        """同一轮渲染耗时超过 10 秒时，先出的图仍整轮复用；JSON 过期后才重新渲染。"""
+        from datetime import date
+
+        now_ts = 1_700_000_100.0
+        cache_dir = tmp_path / "cache"
+        data_dir = cache_dir / "data"
+        images_dir = cache_dir / "images"
+        data_dir.mkdir(parents=True, exist_ok=True)
+        images_dir.mkdir(parents=True, exist_ok=True)
+        business_date = date(2026, 2, 5)
+        data_file = data_dir / f"{business_date.isoformat()}.json"
+
+        img_a = images_dir / "moyuren_20260205_115930.jpg"
+        img_b = images_dir / "moyuren_cute_20260205_115930.jpg"
+        img_a.write_bytes(b"a")
+        img_b.write_bytes(b"b")
+        # 同一轮先后出图，首张写入时间已超过防抖阈值
+        os.utime(img_a, (now_ts - 25, now_ts - 25))
+        os.utime(img_b, (now_ts - 3, now_ts - 3))
+
+        templates_config = MagicMock()
+        templates_config.items = [
+            SimpleNamespace(name="moyuren"),
+            SimpleNamespace(name="moyuren_cute"),
+        ]
+        config = MagicMock()
+        config.paths = SimpleNamespace(cache_dir=str(cache_dir))
+        config.get_templates_config.return_value = templates_config
+
+        image_renderer = SimpleNamespace(
+            render=AsyncMock(side_effect=lambda _d, template_name, *, now: f"{template_name}_rerendered.jpg")
+        )
+        data_computer = MagicMock()
+        data_computer.compute.return_value = {"date": {"week_cn": "星期四"}}
+        app = _build_app(
+            config,
+            _build_services(
+                data_computer=data_computer,
+                image_renderer=image_renderer,
+                cache_cleaner=MagicMock(),
+            ),
+            MagicMock(),
+        )
+
+        @asynccontextmanager
+        async def _fake_file_lock(*args: object, **kwargs: object) -> AsyncIterator[None]:
+            yield
+
+        # 场景 1：锁内发现另一轮刚落盘的 JSON，全部图片属于同一轮 -> 跳过渲染
+        data_file.write_text(
+            json.dumps({
+                "date": business_date.isoformat(),
+                "updated": "2026/02/05 12:00:00",
+                "updated_at": int((now_ts - 2) * 1000),
+                "images": {
+                    "moyuren": "moyuren_20260205_115930.jpg",
+                    "moyuren_cute": "moyuren_cute_20260205_115930.jpg",
+                },
+            }),
+            encoding="utf-8",
+        )
+        fetch_mock = AsyncMock(return_value={})
+        with (
+            patch("app.services.generator.time.time", return_value=now_ts),
+            patch("app.services.generator.async_file_lock", new=_fake_file_lock),
+            patch(
+                "app.services.generator.now_business",
+                return_value=datetime.combine(business_date, time(12), tzinfo=timezone.utc),
+            ),
+            patch("app.services.generator._fetch_all_data_parallel", new=fetch_mock),
+            patch("app.services.generator.generate_variants", return_value=[]),
+            patch("app.services.generator._update_data_file", new=AsyncMock()),
+            patch("app.services.generator._schedule_cache_cleanup"),
+        ):
+            dedup_results = await generate_and_save_image(app)
+
+        assert dedup_results == {
+            "moyuren": "moyuren_20260205_115930.jpg",
+            "moyuren_cute": "moyuren_cute_20260205_115930.jpg",
+        }
+        fetch_mock.assert_not_awaited()
+        image_renderer.render.assert_not_awaited()
+
+        # 场景 2：JSON 的 updated_at 已超过 10 秒 -> 即使图片属于最新一轮也不跳过
+        data_file.write_text(
+            json.dumps({
+                "date": business_date.isoformat(),
+                "updated": "2026/02/05 11:59:00",
+                "updated_at": int((now_ts - 30) * 1000),
+                "images": {
+                    "moyuren": "moyuren_20260205_115930.jpg",
+                    "moyuren_cute": "moyuren_cute_20260205_115930.jpg",
+                },
+            }),
+            encoding="utf-8",
+        )
+        with (
+            patch("app.services.generator.time.time", return_value=now_ts),
+            patch("app.services.generator.async_file_lock", new=_fake_file_lock),
+            patch(
+                "app.services.generator.now_business",
+                return_value=datetime.combine(business_date, time(12), tzinfo=timezone.utc),
+            ),
+            patch("app.services.generator._fetch_all_data_parallel", new=fetch_mock),
+            patch("app.services.generator.generate_variants", return_value=[]),
+            patch("app.services.generator._update_data_file", new=AsyncMock()),
+            patch("app.services.generator._schedule_cache_cleanup"),
+        ):
+            rerender_results = await generate_and_save_image(app)
+
+        assert rerender_results == {
+            "moyuren": "moyuren_rerendered.jpg",
+            "moyuren_cute": "moyuren_cute_rerendered.jpg",
+        }
+        fetch_mock.assert_awaited_once()
+        assert image_renderer.render.await_count == 2
