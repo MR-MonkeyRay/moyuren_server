@@ -1,6 +1,8 @@
 """app/services/stock_index.py 股票指数服务测试。"""
 
+import json
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -294,3 +296,206 @@ class TestStockIndexService:
 
         assert "items" in result
         assert "updated" in result
+
+
+_BEIJING = timezone(timedelta(hours=8))
+_PRIMARY_URL = "https://api.example.com/quote"
+_FALLBACK_URL = "https://fallback.example.com/q="
+# 2026-12-18 收盘后的真实响应（GBK 编码），字段含义：市场~名称~代码~点位~涨跌额~涨跌幅~…
+_FALLBACK_BODY = (
+    'v_s_sh000001="1~上证指数~000001~3619.74~3.70~0.10~423009350~62042717~~634985.01~ZS~";\n'
+    'v_s_sz399001="51~深证成指~399001~10722.55~-90.68~-0.84~521377514~72621630~~359686.94~ZS~";\n'
+    'v_s_hkHSI="100~恒生指数~HSI~22006.640~133.970~0.61~21345656.4276~21345656.428~~0";\n'
+    'v_s_usDJI="200~道琼斯~.DJI~48973.79~1057.37~2.21~806326016~39304190545927~~";\n'
+).encode("gbk")
+
+
+def _build_service(
+    cache_dir: Path | None = None,
+    fallback_quote_url: str | None = _FALLBACK_URL,
+    secids: list[dict[str, str]] | None = None,
+) -> StockIndexService:
+    """创建使用真实交易日历的行情服务。"""
+    config = StockIndexSource.model_validate(
+        {
+            "quote_url": _PRIMARY_URL,
+            "fallback_quote_url": fallback_quote_url,
+            "secids": secids
+            or [
+                {"secid": "1.000001", "name": "上证指数", "market": "A"},
+                {"secid": "0.399001", "name": "深证成指", "market": "A"},
+                {"secid": "100.HSI", "name": "恒生指数", "market": "HK"},
+                {"secid": "100.DJIA", "name": "道琼斯", "market": "US"},
+            ],
+            "market_timezones": {
+                "A": "Asia/Shanghai",
+                "HK": "Asia/Hong_Kong",
+                "US": "America/New_York",
+            },
+        }
+    )
+    return StockIndexService(config, cache_dir=cache_dir)
+
+
+class TestStockIndexFallbackSource:
+    """主源不可用时的备用行情源测试。"""
+
+    @respx.mock
+    @pytest.mark.parametrize(
+        "primary",
+        [
+            Response(502),
+            Response(200, text="<html>Bad Gateway</html>"),
+            Response(200, json={"rc": 0, "data": None}),
+            Response(200, json={"rc": 0, "data": {"diff": []}}),
+            Response(200, json={"rc": 0, "data": {"diff": [{"f12": "000001", "f2": "-"}]}}),
+            Response(200, json=[]),
+        ],
+    )
+    async def test_unusable_primary_switches_to_fallback(self, primary: Response) -> None:
+        """主源报错或没有任何有效点位时改用备用源，并按配置代码对应各指数。"""
+        respx.get(url__startswith=_PRIMARY_URL).mock(return_value=primary)
+        fallback = respx.get(url__startswith=_FALLBACK_URL).mock(
+            return_value=Response(200, content=_FALLBACK_BODY)
+        )
+
+        result = await _build_service().fetch_indices(datetime(2026, 12, 18, 16, tzinfo=_BEIJING))
+
+        assert str(fallback.calls.last.request.url).endswith(
+            "q=s_sh000001,s_sz399001,s_hkHSI,s_usDJI"
+        )
+        assert result["is_stale"] is False
+        assert [
+            (item["code"], item["name"], item["price"], item["change"], item["change_pct"], item["trend"])
+            for item in result["items"]
+        ] == [
+            ("000001", "上证指数", 3619.74, 3.70, 0.10, "up"),
+            ("399001", "深证成指", 10722.55, -90.68, -0.84, "down"),
+            ("HSI", "恒生指数", 22006.64, 133.97, 0.61, "up"),
+            ("DJIA", "道琼斯", 48973.79, 1057.37, 2.21, "up"),
+        ]
+
+    @respx.mock
+    async def test_healthy_primary_does_not_request_fallback(self) -> None:
+        """主源正常时不请求备用源，个别指数的占位符转为 None。"""
+        respx.get(url__startswith=_PRIMARY_URL).mock(
+            return_value=Response(200, json={"rc": 0, "data": {"diff": [
+                {"f12": "000001", "f2": 3619.74, "f3": 0.1, "f4": 3.7},
+                {"f12": "HSI", "f2": "-", "f3": "-", "f4": "-"},
+            ]}})
+        )
+        fallback = respx.get(url__startswith=_FALLBACK_URL)
+
+        result = await _build_service().fetch_indices(datetime(2026, 12, 18, 16, tzinfo=_BEIJING))
+
+        assert not fallback.called
+        hsi = next(item for item in result["items"] if item["code"] == "HSI")
+        assert (hsi["price"], hsi["change"], hsi["change_pct"], hsi["trend"]) == (None, None, None, "flat")
+
+    @respx.mock
+    async def test_disabled_fallback_is_not_requested(self) -> None:
+        """备用源留空时，主源失败直接返回占位数据。"""
+        respx.get(url__startswith=_PRIMARY_URL).mock(return_value=Response(502))
+
+        result = await _build_service(fallback_quote_url="").fetch_indices(
+            datetime(2026, 12, 18, 16, tzinfo=_BEIJING)
+        )
+
+        assert result["is_data_missing"] is True
+        assert respx.calls.call_count == 1
+
+    @respx.mock
+    async def test_unmapped_index_is_skipped_and_explicit_symbol_is_used(self) -> None:
+        """无法确定备用代码的指数显示为缺失，不猜测对应关系；显式配置的代码优先。"""
+        respx.get(url__startswith=_PRIMARY_URL).mock(return_value=Response(502))
+        fallback = respx.get(url__startswith=_FALLBACK_URL).mock(
+            return_value=Response(200, content=b'v_s_usINX="200~S&P~.INX~6000.5~1~0.02~";')
+        )
+        service = _build_service(
+            secids=[
+                {"secid": "100.SPX", "name": "标普500", "market": "US", "fallback_symbol": "usINX"},
+                {"secid": "100.N225", "name": "日经225", "market": "US"},
+            ]
+        )
+
+        result = await service.fetch_indices(datetime(2026, 12, 18, 16, tzinfo=_BEIJING))
+
+        assert str(fallback.calls.last.request.url).endswith("q=s_usINX")
+        assert [item["price"] for item in result["items"]] == [6000.5, None]
+
+
+class TestStockIndexSnapshot:
+    """最近一次成功行情的落盘与恢复测试。"""
+
+    @respx.mock
+    async def test_restart_restores_snapshot_and_realigns_trading_days(self, tmp_path: Path) -> None:
+        """周五落盘的行情在周六重启且双源失败时仍可展示，并标记为旧数据和休市。"""
+        respx.get(url__startswith=_PRIMARY_URL).mock(return_value=Response(502))
+        fallback = respx.get(url__startswith=_FALLBACK_URL).mock(
+            return_value=Response(200, content=_FALLBACK_BODY)
+        )
+        friday = datetime(2026, 12, 18, 16, tzinfo=_BEIJING)
+        fresh = await _build_service(tmp_path).fetch_indices(friday)
+        assert fresh["trading_day"] == {"A": True, "HK": True, "US": True}
+
+        fallback.mock(return_value=Response(502))
+        restored = await _build_service(tmp_path).fetch_indices(friday + timedelta(days=1))
+
+        assert restored["is_stale"] is True
+        assert restored.get("is_data_missing") is None
+        assert restored["updated"] == fresh["updated"]
+        assert [item["price"] for item in restored["items"]] == [
+            item["price"] for item in fresh["items"]
+        ]
+        assert restored["trading_day"]["A"] is False
+        assert all(
+            item["is_trading_day"] is restored["trading_day"][item["market"]]
+            for item in restored["items"]
+        )
+
+    @respx.mock
+    async def test_memory_fallback_realigns_trading_days(self) -> None:
+        """同一进程内回退旧行情时同样按当前日期重算休市状态。"""
+        respx.get(url__startswith=_PRIMARY_URL).mock(return_value=Response(502))
+        fallback = respx.get(url__startswith=_FALLBACK_URL).mock(
+            return_value=Response(200, content=_FALLBACK_BODY)
+        )
+        service = _build_service()
+        friday = datetime(2026, 12, 18, 16, tzinfo=_BEIJING)
+        fresh = await service.fetch_indices(friday)
+        fallback.mock(return_value=Response(502))
+
+        stale = await service.fetch_indices(friday + timedelta(days=1))
+
+        assert stale["is_stale"] is True
+        assert stale["trading_day"]["A"] is False
+        assert fresh["trading_day"]["A"] is True
+
+    @respx.mock
+    @pytest.mark.parametrize("damage", ["corrupted", "no_price", "config_changed"])
+    async def test_unusable_snapshot_is_ignored(self, tmp_path: Path, damage: str) -> None:
+        """快照损坏、无有效点位或指数配置变更时忽略，按无数据处理。"""
+        respx.get(url__startswith=_PRIMARY_URL).mock(return_value=Response(502))
+        fallback = respx.get(url__startswith=_FALLBACK_URL).mock(
+            return_value=Response(200, content=_FALLBACK_BODY)
+        )
+        now = datetime(2026, 12, 18, 16, tzinfo=_BEIJING)
+        await _build_service(tmp_path).fetch_indices(now)
+        fallback.mock(return_value=Response(502))
+
+        snapshot = tmp_path / "stock_index.json"
+        secids = None
+        if damage == "corrupted":
+            snapshot.write_text("{", encoding="utf-8")
+        elif damage == "no_price":
+            payload = json.loads(snapshot.read_text(encoding="utf-8"))
+            for item in payload["data"]["items"]:
+                item["price"] = None
+            snapshot.write_text(json.dumps(payload), encoding="utf-8")
+        else:
+            secids = [{"secid": "1.000300", "name": "沪深300", "market": "A"}]
+
+        result = await _build_service(tmp_path, secids=secids).fetch_indices(now)
+
+        assert result["is_data_missing"] is True
+        assert result["items"] == []

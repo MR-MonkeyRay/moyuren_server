@@ -176,7 +176,9 @@ data_sources:
 
   - type: "stock_index"
     quote_url: "https://push2delay.eastmoney.com/api/qt/ulist.np/get"
+    fallback_quote_url: "https://qt.gtimg.cn/q="  # 主源失败时改用的腾讯行情接口；留空禁用
     timeout_sec: 5
+    # 沪深指数与恒生、道琼斯可自动对应备用源代码；新增其他境外指数时用 fallback_symbol 指定（如 "hkHSI"）
     secids:
       - {secid: "1.000001", name: "上证指数", market: "A"}
       - {secid: "0.399001", name: "深证成指", market: "A"}
