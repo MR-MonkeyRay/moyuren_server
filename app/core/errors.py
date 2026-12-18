@@ -1,5 +1,6 @@
 """自定义异常类与错误处理。"""
 
+import math
 from enum import StrEnum
 from typing import Any
 
@@ -130,6 +131,21 @@ class GenerationBusyError(AppError):
         code: ErrorCode = ErrorCode.GENERATION_BUSY,
     ) -> None:
         """以生成繁忙错误码（GENERATION_5002）初始化异常。"""
+        super().__init__(message, code)
+
+
+class GenerationCooldownError(GenerationBusyError):
+    """最近一次生成失败后处于冷却期，暂不接受按需生成请求。"""
+
+    def __init__(
+        self,
+        message: str = "Recent image generation failed, please try again later",
+        *,
+        retry_after: int | float = 1,
+        code: ErrorCode = ErrorCode.GENERATION_BUSY,
+    ) -> None:
+        """以生成繁忙错误码和剩余冷却秒数（向上取整且至少为 1）初始化异常。"""
+        self.retry_after: int = max(1, math.ceil(retry_after))
         super().__init__(message, code)
 
 

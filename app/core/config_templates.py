@@ -92,6 +92,7 @@ class TemplateRenderConfig(BaseModel):
     device_scale_factor: int = 3
     jpeg_quality: int = 100
     max_concurrent_renders: int = Field(default=2, ge=1, le=8, strict=True)
+    generation_failure_cooldown_sec: int = Field(default=60, ge=0, le=3600, strict=True)
     output_formats: list[Literal["jpeg", "webp"]] = ["jpeg"]
     output_widths: list[int] = Field(default_factory=list)
     webp_quality: int = Field(default=85, ge=1, le=100, strict=True)

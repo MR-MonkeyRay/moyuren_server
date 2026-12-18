@@ -438,7 +438,7 @@ class TestMoyurenAPI:
         with patch("app.api.v1.moyuren.generate_and_save_image", new_callable=AsyncMock) as generate:
             response = client.get("/api/v1/moyuren?encode=image")
 
-        generate.assert_awaited_once_with(app, template_name="moyuren")
+        generate.assert_awaited_once_with(app, template_name="moyuren", on_demand=True)
         assert response.status_code == 404
         data = response.json()
         assert data["error"]["code"] == "STORAGE_4003"
@@ -454,7 +454,7 @@ class TestMoyurenAPI:
         image_path.unlink()
 
         async def regenerate(
-            application: FastAPI, template_name: str | None = None,
+            application: FastAPI, template_name: str | None = None, *, on_demand: bool = False,
         ) -> dict[str, str]:
             filename = "moyuren_regenerated.jpg"
             Image.new("RGB", (1000, 500), "white").save(
@@ -469,7 +469,7 @@ class TestMoyurenAPI:
         with patch("app.api.v1.moyuren.generate_and_save_image", side_effect=regenerate) as generate:
             response = client.get(f"/api/v1/moyuren?encode={encode}")
 
-        generate.assert_awaited_once_with(app, template_name="moyuren")
+        generate.assert_awaited_once_with(app, template_name="moyuren", on_demand=True)
         assert response.status_code == 200
         if encode == "image":
             assert response.content.startswith(b"\xff\xd8")
@@ -488,7 +488,7 @@ class TestMoyurenAPI:
         ) as generate:
             response = client.get("/api/v1/moyuren?encode=image")
 
-        generate.assert_awaited_once_with(app, template_name="moyuren")
+        generate.assert_awaited_once_with(app, template_name="moyuren", on_demand=True)
         assert response.status_code == 503
         assert response.headers["Retry-After"] == "5"
         assert response.json()["error"]["code"] == "GENERATION_5002"

@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from freezegun import freeze_time
 
-from app.core.errors import StorageError
+from app.core.errors import GenerationCooldownError, StorageError
 from app.core.filelock import FileLockTimeout
 from app.core.services import AppServices
 from app.services.compute import DataComputer
@@ -1997,3 +1997,310 @@ class TestGenerateAndSaveImageNormalFlow:
         }
         fetch_mock.assert_awaited_once()
         assert image_renderer.render.await_count == 2
+
+
+class TestImageGeneratorFailureCooldown:
+    """测试按需生成失败冷却机制。"""
+
+    @staticmethod
+    def _build_app(
+        generator: ImageGenerator,
+        names: tuple[str, ...] = ("moyuren", "cute"),
+        cooldown_sec: int = 60,
+    ) -> MagicMock:
+        from app.core.config import TemplateRenderConfig
+
+        templates_config = SimpleNamespace(
+            items=[SimpleNamespace(name=name) for name in names],
+            config=TemplateRenderConfig(generation_failure_cooldown_sec=cooldown_sec),
+        )
+        config = MagicMock()
+        config.get_templates_config.return_value = templates_config
+        return _build_app(config, _build_services(generator=generator))
+
+    @pytest.mark.asyncio
+    async def test_on_demand_rejected_during_cooldown_and_recovers_after_expiry(self) -> None:
+        """冷却期内按需请求被拒且不触发流水线，期满后恢复执行并清除记录。"""
+        generator = ImageGenerator()
+        app = self._build_app(generator, names=("moyuren",), cooldown_sec=60)
+        clock = [1000.0]
+
+        with (
+            patch("app.services.generator.time.monotonic", side_effect=lambda: clock[0]),
+            patch.object(
+                generator,
+                "_generate_and_save_image",
+                new=AsyncMock(
+                    side_effect=[StorageError("failed"), {"moyuren": "ok.jpg"}]
+                ),
+            ) as pipeline,
+        ):
+            with pytest.raises(StorageError):
+                await generator.generate(app, "moyuren", on_demand=True)
+            assert pipeline.await_count == 1
+
+            # 冷却期内直接拒绝，不触发底层流水线，retry_after 向上取整
+            clock[0] = 1010.2
+            with pytest.raises(GenerationCooldownError) as exc_info:
+                await generator.generate(app, "moyuren", on_demand=True)
+            assert exc_info.value.retry_after == 50
+            assert pipeline.await_count == 1
+
+            # 不足 1 秒时仍向上取整为 1
+            clock[0] = 1059.8
+            with pytest.raises(GenerationCooldownError) as exc_info:
+                await generator.generate(app, "moyuren", on_demand=True)
+            assert exc_info.value.retry_after == 1
+            assert pipeline.await_count == 1
+
+            # 冷却期满恢复执行并成功清除记录
+            clock[0] = 1060.0
+            result = await generator.generate(app, "moyuren", on_demand=True)
+            assert result == {"moyuren": "ok.jpg"}
+            assert pipeline.await_count == 2
+            assert generator._failed_at == {}
+
+    @pytest.mark.asyncio
+    async def test_cooldown_zero_disables_rejection(self) -> None:
+        """配置 generation_failure_cooldown_sec=0 时禁用按需失败冷却。"""
+        generator = ImageGenerator()
+        app = self._build_app(generator, names=("moyuren",), cooldown_sec=0)
+        clock = [500.0]
+
+        with (
+            patch("app.services.generator.time.monotonic", side_effect=lambda: clock[0]),
+            patch.object(
+                generator,
+                "_generate_and_save_image",
+                new=AsyncMock(
+                    side_effect=[StorageError("failed"), {"moyuren": "ok.jpg"}]
+                ),
+            ) as pipeline,
+        ):
+            with pytest.raises(StorageError):
+                await generator.generate(app, "moyuren", on_demand=True)
+            result = await generator.generate(app, "moyuren", on_demand=True)
+
+        assert result == {"moyuren": "ok.jpg"}
+        assert pipeline.await_count == 2
+
+    @pytest.mark.asyncio
+    async def test_non_on_demand_triggers_bypass_cooldown_and_clear_on_success(self) -> None:
+        """定时、启动与手动触发不受冷却限制，且成功后清除对应模板冷却。"""
+        generator = ImageGenerator()
+        app = self._build_app(generator, names=("moyuren",), cooldown_sec=60)
+        clock = [200.0]
+
+        with (
+            patch("app.services.generator.time.monotonic", side_effect=lambda: clock[0]),
+            patch.object(
+                generator,
+                "_generate_and_save_image",
+                new=AsyncMock(
+                    side_effect=[
+                        StorageError("first fail"),
+                        StorageError("scheduled fail"),
+                        StorageError("startup fail"),
+                        {"moyuren": "manual_ok.jpg"},
+                        {"moyuren": "ondemand_ok.jpg"},
+                    ]
+                ),
+            ) as pipeline,
+        ):
+            with pytest.raises(StorageError):
+                await generator.generate(app, "moyuren", on_demand=True)
+
+            clock[0] = 205.0
+            with pytest.raises(StorageError):
+                await generate_and_save_image(app, trigger="scheduled")
+            with pytest.raises(StorageError):
+                await generate_and_save_image(app, trigger="startup")
+            manual_result = await generate_and_save_image(app, trigger="manual")
+            assert manual_result == {"moyuren": "manual_ok.jpg"}
+
+            # 手动触发成功后冷却记录已清除，按需请求立即恢复
+            on_demand_result = await generate_and_save_image(
+                app, "moyuren", on_demand=True
+            )
+            assert on_demand_result == {"moyuren": "ondemand_ok.jpg"}
+            assert pipeline.await_count == 5
+
+    @pytest.mark.asyncio
+    async def test_partial_failure_cools_only_missing_template_and_all_template_rule(
+        self,
+    ) -> None:
+        """部分失败仅冷却缺失模板；未指定模板仅当全部模板都在冷却期才拒绝。"""
+        generator = ImageGenerator()
+        app = self._build_app(generator, names=("moyuren", "cute"), cooldown_sec=60)
+        clock = [1000.0]
+
+        with (
+            patch("app.services.generator.time.monotonic", side_effect=lambda: clock[0]),
+            patch.object(
+                generator,
+                "_generate_and_save_image",
+                new=AsyncMock(
+                    side_effect=[
+                        {"moyuren": "m1.jpg"},  # 全量中 cute 失败
+                        {"moyuren": "m2.jpg", "cute": "c2.jpg"},  # 全量仍允许（moyuren 未冷却）
+                        StorageError("moyuren failed"),
+                        StorageError("cute failed"),
+                    ]
+                ),
+            ) as pipeline,
+        ):
+            partial = await generator.generate(app, on_demand=True)
+            assert partial == {"moyuren": "m1.jpg"}
+
+            clock[0] = 1005.0
+            # 缺失模板 cute 被拒绝
+            with pytest.raises(GenerationCooldownError) as exc_info:
+                await generator.generate(app, "cute", on_demand=True)
+            assert exc_info.value.retry_after == 55
+            assert pipeline.await_count == 1
+
+            # 未指定模板时因为 moyuren 不在冷却期，不被拒绝
+            full_ok = await generator.generate(app, on_demand=True)
+            assert full_ok == {"moyuren": "m2.jpg", "cute": "c2.jpg"}
+            assert generator._failed_at == {}
+
+            # 两个模板在不同时间分别失败，均在冷却期内时全量按需请求被拒，且 Retry-After 取最早解禁剩余秒数
+            clock[0] = 1100.0
+            with pytest.raises(StorageError):
+                await generator.generate(app, "moyuren", on_demand=True)
+            clock[0] = 1120.0
+            with pytest.raises(StorageError):
+                await generator.generate(app, "cute", on_demand=True)
+
+            clock[0] = 1130.0
+            with pytest.raises(GenerationCooldownError) as all_exc:
+                await generator.generate(app, on_demand=True)
+            assert all_exc.value.retry_after == 30
+            assert pipeline.await_count == 4
+
+    @pytest.mark.asyncio
+    async def test_busy_error_and_cancellation_do_not_record_cooldown(self) -> None:
+        """锁繁忙（GenerationBusyError）和任务取消都不计入失败冷却。"""
+        generator = ImageGenerator()
+        app = self._build_app(generator, names=("moyuren",), cooldown_sec=60)
+        clock = [100.0]
+        started = asyncio.Event()
+
+        async def cancel_target(*args: object, **kwargs: object) -> dict[str, str]:
+            started.set()
+            await asyncio.Event().wait()
+            return {}
+
+        with patch("app.services.generator.time.monotonic", side_effect=lambda: clock[0]):
+            with patch.object(
+                generator,
+                "_generate_and_save_image",
+                new=AsyncMock(side_effect=GenerationBusyError("locked")),
+            ):
+                with pytest.raises(GenerationBusyError):
+                    await generator.generate(app, "moyuren", on_demand=True)
+            assert generator._failed_at == {}
+
+            with patch.object(generator, "_generate_and_save_image", side_effect=cancel_target):
+                task = asyncio.create_task(
+                    generator.generate(app, "moyuren", on_demand=True)
+                )
+                await started.wait()
+                await generator.shutdown()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+            assert generator._failed_at == {}
+
+            # 后续按需请求不受阻碍
+            with patch.object(
+                generator,
+                "_generate_and_save_image",
+                new=AsyncMock(return_value={"moyuren": "ok.jpg"}),
+            ) as pipeline:
+                assert await generator.generate(app, "moyuren", on_demand=True) == {
+                    "moyuren": "ok.jpg"
+                }
+                pipeline.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_unconfigured_template_not_recorded_and_removed_templates_pruned(
+        self,
+    ) -> None:
+        """仅记录当前配置中存在的模板名，且移除的模板记录会被清理以防字典无界增长。"""
+        generator = ImageGenerator()
+        app = self._build_app(generator, names=("moyuren", "cute"), cooldown_sec=60)
+        clock = [300.0]
+
+        with (
+            patch("app.services.generator.time.monotonic", side_effect=lambda: clock[0]),
+            patch.object(
+                generator,
+                "_generate_and_save_image",
+                new=AsyncMock(
+                    side_effect=[
+                        ValueError("Template not found: ghost"),
+                        StorageError("cute failed"),
+                        {"moyuren": "ok.jpg"},
+                    ]
+                ),
+            ),
+        ):
+            with pytest.raises(ValueError):
+                await generator.generate(app, "ghost", on_demand=True)
+            assert "ghost" not in generator._failed_at
+
+            with pytest.raises(StorageError):
+                await generator.generate(app, "cute", on_demand=True)
+            assert set(generator._failed_at) == {"cute"}
+
+            # 热重载移除了 cute，仅剩 moyuren
+            app.state.config.get_templates_config.return_value.items = [
+                SimpleNamespace(name="moyuren")
+            ]
+            assert await generator.generate(app, "moyuren", on_demand=True) == {
+                "moyuren": "ok.jpg"
+            }
+            assert "cute" not in generator._failed_at
+
+    @pytest.mark.asyncio
+    async def test_on_demand_joins_covering_inflight_task_during_cooldown(self) -> None:
+        """冷却期内若已有覆盖目标模板的在途任务（如定时触发），按需请求应直接加入而非拒绝。"""
+        generator = ImageGenerator()
+        app = self._build_app(generator, names=("moyuren",), cooldown_sec=60)
+        clock = [400.0]
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def scheduled_run(*args: object, **kwargs: object) -> dict[str, str]:
+            started.set()
+            await release.wait()
+            return {"moyuren": "fresh.jpg"}
+
+        with patch("app.services.generator.time.monotonic", side_effect=lambda: clock[0]):
+            with patch.object(
+                generator,
+                "_generate_and_save_image",
+                new=AsyncMock(side_effect=StorageError("initial fail")),
+            ):
+                with pytest.raises(StorageError):
+                    await generator.generate(app, "moyuren", on_demand=True)
+
+            clock[0] = 410.0
+            with patch.object(
+                generator, "_generate_and_save_image", side_effect=scheduled_run
+            ) as pipeline:
+                scheduled = asyncio.create_task(
+                    generator.generate(app, trigger="scheduled")
+                )
+                await started.wait()
+                on_demand = asyncio.create_task(
+                    generator.generate(app, "moyuren", on_demand=True)
+                )
+                await asyncio.sleep(0)
+                release.set()
+                scheduled_res, on_demand_res = await asyncio.gather(scheduled, on_demand)
+
+        assert scheduled_res is on_demand_res
+        assert on_demand_res == {"moyuren": "fresh.jpg"}
+        pipeline.assert_awaited_once()
+        assert generator._failed_at == {}

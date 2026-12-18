@@ -697,6 +697,18 @@ class TestTemplateRenderConfig:
         with pytest.raises(ValidationError):
             TemplateRenderConfig.model_validate({"remote_resource_max_redirects": limit})
 
+    def test_generation_failure_cooldown_sec_defaults_and_bounds(self) -> None:
+        """失败冷却秒数默认 60，允许 0（禁用）至 3600。"""
+        assert TemplateRenderConfig().generation_failure_cooldown_sec == 60
+        assert TemplateRenderConfig(generation_failure_cooldown_sec=0).generation_failure_cooldown_sec == 0
+        assert TemplateRenderConfig(generation_failure_cooldown_sec=3600).generation_failure_cooldown_sec == 3600
+
+    @pytest.mark.parametrize("cooldown", [-1, 3601, 1.5, True, False, "60"])
+    def test_rejects_invalid_generation_failure_cooldown_sec(self, cooldown: object) -> None:
+        """失败冷却秒数拒绝越界值、浮点数、字符串与布尔值。"""
+        with pytest.raises(ValidationError):
+            TemplateRenderConfig.model_validate({"generation_failure_cooldown_sec": cooldown})
+
     def test_default_resource_hosts(self) -> None:
         """默认仅允许现有的字体 CDN 主机。"""
         assert TemplateRenderConfig().allowed_resource_hosts == [

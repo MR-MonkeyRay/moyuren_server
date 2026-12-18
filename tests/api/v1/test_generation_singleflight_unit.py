@@ -129,3 +129,68 @@ async def test_generation_wait_timeout_keeps_busy_response(
     assert response.status_code == 503
     assert response.headers["Retry-After"] == retry_after
     assert json.loads(bytes(response.body))["error"]["code"] == "GENERATION_5002"
+
+
+async def test_on_demand_cooldown_returns_503_while_ops_bypasses_and_clears(
+    generation_request: Request,
+) -> None:
+    """按需失败后冷却期内直接返回 503 与 Retry-After，ops 手动触发不受限且成功后清除冷却。"""
+    from app.core.errors import StorageError
+
+    app = generation_request.app
+    services: AppServices = app.state.services
+    cache_dir = Path(app.state.config.paths.cache_dir)
+    app.state.config.get_templates_config.return_value.config = TemplateRenderConfig(
+        generation_failure_cooldown_sec=30
+    )
+    now = [1000.0]
+    should_fail = [True]
+
+    async def run(
+        _app: FastAPI, template_name: str | None = None, trigger: str = "manual"
+    ) -> dict[str, str]:
+        if should_fail[0]:
+            raise StorageError("boom")
+        filename = "moyuren_20260210.jpg"
+        (cache_dir / "images" / filename).write_bytes(b"image")
+        (cache_dir / "data" / "2026-02-10.json").write_text(json.dumps({
+            "date": "2026-02-10",
+            "updated": "2026/02/10 07:22:32",
+            "updated_at": 1739145752000,
+            "images": {"moyuren": filename},
+        }))
+        return {"moyuren": filename}
+
+    with (
+        patch("app.services.generator.time.monotonic", side_effect=lambda: now[0]),
+        patch("app.api.v1.moyuren.today_business", return_value=date(2026, 2, 10)),
+        patch("app.api.v1.ops.today_business", return_value=date(2026, 2, 10)),
+        patch.object(
+            services.generator,
+            "_generate_and_save_image",
+            side_effect=run,
+        ) as pipeline,
+    ):
+        first = await _generate_response(generation_request, "moyuren")
+        assert first.status_code == 500
+        assert pipeline.await_count == 1
+
+        now[0] = 1012.3
+        cooled = await _generate_response(generation_request, "moyuren")
+        assert cooled.status_code == 503
+        assert cooled.headers["Retry-After"] == "18"
+        cooled_err = json.loads(bytes(cooled.body))["error"]
+        assert cooled_err["code"] == "GENERATION_5002"
+        assert "failed" in cooled_err["message"].lower()
+        assert pipeline.await_count == 1
+
+        should_fail[0] = False
+        ops_resp = await _generate_response(generation_request, "ops")
+        assert ops_resp.status_code == 200
+        assert pipeline.await_count == 2
+
+        # ops 成功后冷却被清除，删图后按需请求可立即重新触发而不被 503 拦截
+        (cache_dir / "images" / "moyuren_20260210.jpg").unlink()
+        recovered = await _generate_response(generation_request, "moyuren")
+        assert recovered.status_code == 200
+        assert pipeline.await_count == 3

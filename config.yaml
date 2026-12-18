@@ -94,6 +94,7 @@ templates:
     device_scale_factor: 3     # 渲染像素缩放倍率（越高越清晰，文件体积相应增大）
     jpeg_quality: 100          # 主图与缩略 JPEG 编码质量（1–100）
     # max_concurrent_renders: 2  # 单次生成多套模板时的最大并发渲染页数（1–8）
+    # generation_failure_cooldown_sec: 60  # 按需生成失败后的单模板冷却秒数（0–3600，0 表示禁用）
     # output_formats: ["jpeg"]   # 输出格式列表（必含 jpeg，可追加 webp）
     # output_widths: []          # 额外生成的缩略图绝对像素宽度（仅生成小于原图的尺寸，如 [800, 1200]）
     # webp_quality: 85           # WebP 编码质量（1–100）
