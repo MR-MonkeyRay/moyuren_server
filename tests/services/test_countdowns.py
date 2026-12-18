@@ -345,3 +345,76 @@ def test_payday_config_validation_and_roundtrip_templates() -> None:
         validated = MoyurenDetailResponse.model_validate(detail)
         assert validated.payday is not None
         assert validated.payday.day_of_month == 15
+
+
+@pytest.mark.parametrize(
+    ("today", "a_share_open"),
+    [
+        # 上交所日历未覆盖 2027 年，仅按工作日判断会把以下休假日误判为开市
+        ("2027-01-01T10:00", False),
+        ("2027-02-08T10:00", False),
+        ("2027-10-01T10:00", False),
+        # 假期前后的普通工作日保持开市
+        ("2027-01-04T10:00", True),
+        ("2027-02-12T10:00", True),
+    ],
+)
+def test_a_shares_close_on_statutory_holidays(today: str, a_share_open: bool) -> None:
+    """法定休假日 A 股在模板与每日 JSON 中一致显示休市，其他市场与原始数据不受影响。"""
+    from app.services.generator import build_daily_data_payload
+
+    now = _snapshot(today)
+    raw: dict[str, Any] = {
+        "holidays": [
+            {"name": "元旦", "start_date": "2027-01-01", "end_date": "2027-01-03", "is_off_day": True},
+            {"name": "春节", "start_date": "2027-02-05", "end_date": "2027-02-11", "is_off_day": True},
+            {"name": "国庆节", "start_date": "2027-10-01", "end_date": "2027-10-07", "is_off_day": True},
+            # 补班条目不代表休市
+            {"name": "春节（补班）", "start_date": "2027-02-12", "end_date": "2027-02-12", "is_off_day": False},
+        ],
+        "stock_indices": {
+            "items": [
+                {"code": "000001", "name": "上证指数", "price": 3619.74, "change": 3.7,
+                 "change_pct": 0.1, "trend": "up", "market": "A", "is_trading_day": True},
+                {"code": "HSI", "name": "恒生指数", "price": 22006.64, "change": 133.97,
+                 "change_pct": 0.61, "trend": "up", "market": "HK", "is_trading_day": True},
+            ],
+            "updated": "2027/01/01 10:00:00",
+            "updated_at": int(now.timestamp() * 1000),
+            "trading_day": {"A": True, "HK": True},
+            "is_stale": False,
+        },
+    }
+
+    context = DataComputer().compute(raw, now=now)
+    payload = build_daily_data_payload(
+        date_str=today[:10],
+        updated="2027/01/01 10:00:00",
+        updated_at=int(now.timestamp() * 1000),
+        is_crazy_thursday=False,
+        images={},
+        image_variants={},
+        template_data=context,
+        raw_data=raw,
+    )
+
+    expected = [a_share_open, True]
+    assert [item["is_trading_day"] for item in context["stock_indices"]["indices"]] == expected
+    assert [item["is_trading_day"] for item in payload["stock_indices"]["items"]] == expected
+    assert payload["stock_indices"]["trading_day"] == {"A": a_share_open, "HK": True}
+    assert raw["stock_indices"]["trading_day"] == {"A": True, "HK": True}
+
+
+def test_a_share_holiday_uses_shanghai_date() -> None:
+    """按上海当地日期判断休市，不受传入时间所用时区影响。"""
+    from app.services.compute_helpers import close_a_shares_on_holidays
+
+    holidays = [{"name": "元旦", "start_date": "2027-01-01", "end_date": "2027-01-03"}]
+    stock = {"items": [], "trading_day": {"A": True}}
+    # UTC 仍为 12 月 31 日，上海已是元旦
+    new_year = datetime(2026, 12, 31, 17, tzinfo=timezone.utc)
+
+    assert close_a_shares_on_holidays(stock, holidays, new_year)["trading_day"] == {"A": False}
+    assert close_a_shares_on_holidays(stock, holidays, new_year - timedelta(hours=2)) is stock
+    assert close_a_shares_on_holidays(stock, None, new_year) is stock
+    assert close_a_shares_on_holidays(None, holidays, new_year) is None

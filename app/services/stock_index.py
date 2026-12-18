@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 import exchange_calendars as xcals
 import httpx
+from exchange_calendars.errors import DateOutOfBounds
 
 from app.core.config import StockIndexItem, StockIndexSource
 from app.core.fileutil import write_atomic
@@ -72,6 +73,7 @@ class StockIndexService:
         """
         self.config = config
         self._cache_file = cache_dir / "stock_index.json" if cache_dir is not None else None
+        self._uncovered_markets: set[str] = set()
         self._cache: dict[str, Any] = {"data": None, "fetched_at": 0}
         self._calendars: dict[str, Any] = {}
         self._lock = asyncio.Lock()
@@ -360,6 +362,9 @@ class StockIndexService:
     def _get_trading_days(self, now: datetime) -> dict[str, bool]:
         """使用 exchange_calendars 获取各市场的交易日状态。
 
+        上交所日历仅覆盖至已公布休市安排的年份，越界时按工作日判断；
+        A 股法定休假日由 ``close_a_shares_on_holidays`` 结合节假日数据统一修正。
+
         Args:
             now: 当前时间。
 
@@ -378,27 +383,21 @@ class StockIndexService:
             if calendar is not None:
                 try:
                     trading_days[market] = calendar.is_session(local_date)
+                    continue
+                except DateOutOfBounds:
+                    # 越界会持续整年，每个市场仅提示一次，避免每轮生成重复告警
+                    if market not in self._uncovered_markets:
+                        self._uncovered_markets.add(market)
+                        logger.warning(
+                            "Trading calendar for %s does not cover %s, using weekday check",
+                            market,
+                            local_date,
+                        )
                 except Exception as e:
                     logger.warning("Failed to check trading day for %s: %s", market, e)
-                    trading_days[market] = local_now.weekday() < 5
-            else:
-                trading_days[market] = local_now.weekday() < 5
+            trading_days[market] = local_now.weekday() < 5
 
         return trading_days
-
-    def _fallback_trading_day_check(self, now: datetime, market: str) -> bool:
-        """交易日历不可用时，仅按星期几判断交易日。
-
-        Args:
-            now: 当前时间。
-            market: 市场代码。
-
-        Returns:
-            周一至周五返回 True，其余返回 False。
-        """
-        tz = self._get_timezone(market)
-        local_now = now.astimezone(tz)
-        return local_now.weekday() < 5
 
     def _process_quotes(
         self,

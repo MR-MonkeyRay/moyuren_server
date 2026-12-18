@@ -1,6 +1,7 @@
 """app/services/stock_index.py 股票指数服务测试。"""
 
 import json
+import logging
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -499,3 +500,22 @@ class TestStockIndexSnapshot:
 
         assert result["is_data_missing"] is True
         assert result["items"] == []
+
+
+class TestTradingCalendarCoverage:
+    """交易日历覆盖范围测试。"""
+
+    def test_dates_beyond_calendar_use_weekdays_and_warn_once(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """日历越界时按工作日判断且同一市场仅告警一次，其他市场不受影响。"""
+        service = _build_service()
+        far_future = datetime(2060, 1, 5, 10, tzinfo=_BEIJING)
+
+        with caplog.at_level(logging.WARNING, logger="app.services.stock_index"):
+            weekday = service._get_trading_days(far_future)
+            weekend = service._get_trading_days(far_future + timedelta(days=5))
+
+        assert weekday["A"] is True
+        assert weekend["A"] is False
+        assert sum("calendar for A does not cover" in r.message for r in caplog.records) == 1
