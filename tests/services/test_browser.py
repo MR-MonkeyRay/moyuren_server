@@ -5,7 +5,7 @@ import logging
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from playwright.async_api import Error as PlaywrightError
+from playwright.async_api import Browser, Error as PlaywrightError
 
 from app.services.browser import BrowserManager
 
@@ -705,6 +705,108 @@ class TestBrowserManager:
         assert manager._active_pages == 1
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("retry_hangs", [False, True])
+    async def test_create_page_timeout_relaunches_only_once(
+        self, manager: BrowserManager, monkeypatch: pytest.MonkeyPatch, retry_hangs: bool
+    ) -> None:
+        """即使连接仍在，建页卡死也要重建；重试超时后停止并回滚计数。"""
+        monkeypatch.setattr("app.services.browser._PAGE_CREATE_TIMEOUT", 0.02)
+
+        async def hang(**kwargs: object) -> None:
+            await asyncio.Event().wait()
+
+        stale = MagicMock(spec=Browser)
+        stale.is_connected.return_value = True
+        stale.new_page.side_effect = hang
+        manager._browser = stale
+        fresh = MagicMock(spec=Browser)
+        fresh.is_connected.return_value = True
+        if retry_hangs:
+            fresh.new_page.side_effect = hang
+        page = AsyncMock()
+        fresh.new_page.return_value = page
+        playwright = MagicMock()
+        playwright.chromium.launch = AsyncMock(return_value=fresh)
+        viewport = {"width": 800, "height": 600, "device_scale_factor": 1}
+
+        with patch("app.services.browser.async_playwright") as factory:
+            factory.return_value.start = AsyncMock(return_value=playwright)
+            async with asyncio.timeout(1):
+                if retry_hangs:
+                    with pytest.raises(TimeoutError, match="creating page"):
+                        await manager.create_page(viewport)
+                    assert not manager.is_ready
+                else:
+                    assert await manager.create_page(viewport) is page
+                    assert manager.is_ready
+                    assert manager._active_pages == 1
+                    await manager.release_page(page)
+
+        assert manager._active_pages == 0
+        stale.new_page.assert_awaited_once()
+        stale.close.assert_awaited_once()
+        playwright.chromium.launch.assert_awaited_once()
+        fresh.new_page.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("stage", ["start", "launch"])
+    async def test_launch_hang_releases_lock_for_next_request(
+        self, manager: BrowserManager, monkeypatch: pytest.MonkeyPatch, stage: str
+    ) -> None:
+        """预热启动浏览器卡死时限时失败并释放锁，下一次请求可重新启动。"""
+        monkeypatch.setattr("app.services.browser._LAUNCH_TIMEOUT", 0.02)
+
+        async def hang(**kwargs: object) -> None:
+            await asyncio.Event().wait()
+
+        stuck = MagicMock(stop=AsyncMock())
+        stuck.chromium.launch = AsyncMock(side_effect=hang)
+        browser = MagicMock(spec=Browser)
+        browser.is_connected.return_value = True
+        healthy = MagicMock(stop=AsyncMock())
+        healthy.chromium.launch = AsyncMock(return_value=browser)
+
+        with patch("app.services.browser.async_playwright") as factory:
+            factory.return_value.start = AsyncMock(
+                side_effect=hang if stage == "start" else None, return_value=stuck
+            )
+            async with asyncio.timeout(1):
+                with pytest.raises(TimeoutError, match="launching Chromium"):
+                    await manager.warmup()
+                assert not manager.is_ready
+                factory.return_value.start = AsyncMock(return_value=healthy)
+                await manager.warmup()
+
+        assert manager.is_ready
+        assert stuck.stop.await_count == (1 if stage == "launch" else 0)
+
+    @pytest.mark.asyncio
+    async def test_create_page_timeout_reuses_concurrent_replacement(
+        self, manager: BrowserManager, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """旧实例建页超时时，复用并发任务已换好的浏览器，不再重建。"""
+        monkeypatch.setattr("app.services.browser._PAGE_CREATE_TIMEOUT", 0.02)
+        stale = MagicMock(spec=Browser)
+        fresh = MagicMock(spec=Browser)
+        stale.is_connected.return_value = fresh.is_connected.return_value = True
+        manager._browser = stale
+
+        async def hang(**kwargs: object) -> None:
+            manager._browser = fresh
+            await asyncio.Event().wait()
+
+        stale.new_page.side_effect = hang
+        fresh.new_page.return_value = AsyncMock()
+        with patch("app.services.browser.async_playwright") as factory:
+            async with asyncio.timeout(1):
+                page = await manager.create_page({"width": 800, "height": 600, "device_scale_factor": 1})
+        factory.assert_not_called()
+        assert page is fresh.new_page.return_value
+        assert manager.is_ready
+        await manager.release_page(page)
+        assert manager._active_pages == 0
+
+    @pytest.mark.asyncio
     async def test_create_page_closed_browser_retry_failure_rolls_back(
         self, manager: BrowserManager
     ) -> None:
@@ -973,3 +1075,23 @@ class TestBrowserManager:
         await manager.release_page(hung_page)
         assert manager._active_pages == 0
         assert manager._browser_disconnected is True
+
+    @pytest.mark.asyncio
+    async def test_old_page_timeouts_do_not_disconnect_replacement(
+        self, manager: BrowserManager, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """旧页面渲染和关闭均超时时，保留另一个任务刚重建的浏览器。"""
+        monkeypatch.setattr("app.services.browser._CLOSE_OP_TIMEOUT", 0.02)
+        page = AsyncMock()
+        page.context.browser = MagicMock(spec=Browser)
+        page.close.side_effect = asyncio.Event().wait
+        manager._browser = MagicMock(spec=Browser)
+        manager._browser.is_connected.return_value = True
+        manager._active_pages = 2
+
+        manager.mark_page_browser_disconnected(page)
+        assert manager.is_ready
+        async with asyncio.timeout(1):
+            await manager.release_page(page)
+        assert manager.is_ready
+        assert manager._active_pages == 1

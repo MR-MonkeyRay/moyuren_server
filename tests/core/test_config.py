@@ -779,6 +779,18 @@ class TestTemplateRenderConfig:
             TemplateRenderConfig(page_load_timeout_sec=0)
         assert "page_load_timeout_sec must be positive" in str(exc_info.value)
 
+    def test_render_timeout_budget(self) -> None:
+        """总预算可独立设置，不要求调整其他超时。"""
+        assert TemplateRenderConfig().render_timeout_sec == 60.0
+        assert TemplateRenderConfig(render_timeout_sec=0.1).render_timeout_sec == 0.1
+        assert TemplateRenderConfig(render_timeout_sec=300).render_timeout_sec == 300.0
+
+    @pytest.mark.parametrize("value", [0, -1, 300.1, float("nan"), float("inf"), float("-inf")])
+    def test_invalid_render_timeout(self, value: float) -> None:
+        """总预算只接受 (0, 300] 内的有限秒数。"""
+        with pytest.raises(ValidationError, match="render_timeout_sec"):
+            TemplateRenderConfig(render_timeout_sec=value)
+
     def test_font_ready_timeout_exceeds_60_raises_error(self) -> None:
         """验证字体就绪超时时间超过 60 秒时会报错。"""
         with pytest.raises(ValidationError) as exc_info:

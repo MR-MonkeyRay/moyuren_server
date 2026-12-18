@@ -10,10 +10,12 @@ from app.core.network import playwright_proxy_config, redact_url, safe_exception
 
 logger = logging.getLogger(__name__)
 
-# 优雅关闭等待上限、活跃页轮询间隔与单次关闭操作超时（秒）
+# 优雅关闭等待上限、活跃页轮询间隔与单次关闭、建页、启动浏览器的超时（秒）
 _SHUTDOWN_TIMEOUT = 30.0
 _SHUTDOWN_POLL_INTERVAL = 0.1
 _CLOSE_OP_TIMEOUT = 5.0
+_PAGE_CREATE_TIMEOUT = 10.0
+_LAUNCH_TIMEOUT = 30.0
 
 
 class BrowserManager:
@@ -99,6 +101,7 @@ class BrowserManager:
 
         Raises:
             RuntimeError: 浏览器管理器正在关闭时抛出。
+            TimeoutError: 启动浏览器超时。
         """
         if self._shutting_down:
             raise RuntimeError("Browser manager is shutting down")
@@ -114,14 +117,22 @@ class BrowserManager:
                 raise RuntimeError("Browser manager is shutting down")
             pw: Playwright | None = None
             try:
-                pw = await async_playwright().start()
-                if self._shutting_down:
-                    raise RuntimeError("Browser manager is shutting down")
-                proxy = playwright_proxy_config(self._proxy_url)
-                launch_kwargs: dict[str, Any] = {"headless": True}
-                if proxy:
-                    launch_kwargs["proxy"] = proxy
-                self._browser = await pw.chromium.launch(**launch_kwargs)
+                # 启动期间一直持有锁，且预热没有渲染总预算兜底，必须自带时限
+                launch_timeout = asyncio.timeout(_LAUNCH_TIMEOUT)
+                try:
+                    async with launch_timeout:
+                        pw = await async_playwright().start()
+                        if self._shutting_down:
+                            raise RuntimeError("Browser manager is shutting down")
+                        proxy = playwright_proxy_config(self._proxy_url)
+                        launch_kwargs: dict[str, Any] = {"headless": True}
+                        if proxy:
+                            launch_kwargs["proxy"] = proxy
+                        self._browser = await pw.chromium.launch(**launch_kwargs)
+                except TimeoutError as e:
+                    if not launch_timeout.expired():
+                        raise
+                    raise TimeoutError(f"Timed out launching Chromium after {_LAUNCH_TIMEOUT}s") from e
                 self._playwright = pw
                 self._browser.on("disconnected", self._on_browser_disconnected)
                 if self._proxy_url:
@@ -155,17 +166,21 @@ class BrowserManager:
                 self._browser = None
                 raise
 
-    async def create_page(self, viewport: dict[str, Any]) -> Page:
+    async def create_page(
+        self, viewport: dict[str, Any], *, render_timeout: asyncio.Timeout | None = None
+    ) -> Page:
         """按指定 viewport 创建新页面。
 
         Args:
             viewport: 包含 width、height、device_scale_factor 的字典。
+            render_timeout: 外层渲染总预算，用于区分建页期间的总超时与外部取消。
 
         Returns:
             新的 Playwright Page 实例。
 
         Raises:
             RuntimeError: 浏览器未初始化或管理器正在关闭时抛出。
+            TimeoutError: 重试创建页面仍超时。
         """
         if self._shutting_down:
             raise RuntimeError("Browser manager is shutting down")
@@ -189,7 +204,20 @@ class BrowserManager:
             retried = False
             while True:
                 try:
-                    return await browser.new_page(**page_kwargs)
+                    return await asyncio.wait_for(
+                        browser.new_page(**page_kwargs), timeout=_PAGE_CREATE_TIMEOUT
+                    )
+                except asyncio.CancelledError:
+                    # 页面尚未返回，只有这里知道本次建页使用的是哪个浏览器。
+                    if render_timeout is not None and render_timeout.expired():
+                        self._on_browser_disconnected(browser)
+                    raise
+                except TimeoutError as e:
+                    self._on_browser_disconnected(browser)
+                    if retried:
+                        raise TimeoutError(
+                            f"Timed out creating page after {_PAGE_CREATE_TIMEOUT}s on retry"
+                        ) from e
                 except Exception as e:
                     browser_closed_error = isinstance(e, PlaywrightError) and any(
                         message in str(e).lower()
@@ -203,26 +231,28 @@ class BrowserManager:
                     )
                     if retried or (not browser_closed_error and browser.is_connected()):
                         raise
-                    async with self._lock:
-                        if self._browser is browser:
-                            self._browser_disconnected = True
-                    await self._ensure_browser()
-                    async with self._lock:
-                        if self._shutting_down:
-                            raise RuntimeError("Browser manager is shutting down")
-                        if self._browser is None:
-                            raise RuntimeError("Browser is not initialized")
-                        browser = self._browser
-                    retried = True
-        except asyncio.CancelledError:
-            # 处理取消——必须回滚 _active_pages 计数
-            async with self._lock:
-                self._active_pages = max(0, self._active_pages - 1)
+                    self._on_browser_disconnected(browser)
+                await self._ensure_browser()
+                async with self._lock:
+                    if self._shutting_down:
+                        raise RuntimeError("Browser manager is shutting down")
+                    if self._browser is None:
+                        raise RuntimeError("Browser is not initialized")
+                    browser = self._browser
+                retried = True
+        except BaseException:
+            self._decrement_active_pages()
             raise
-        except Exception:
-            async with self._lock:
-                self._active_pages = max(0, self._active_pages - 1)
-            raise
+
+    def _decrement_active_pages(self) -> None:
+        """同一事件循环内同步回滚计数，避免取消或清理时等待其他任务重建浏览器。"""
+        self._active_pages = max(0, self._active_pages - 1)
+
+    def mark_page_browser_disconnected(self, page: Page) -> None:
+        """只标记页面所属的浏览器，避免旧页面超时影响已重建的实例。"""
+        page_browser = getattr(getattr(page, "context", None), "browser", None)
+        if not isinstance(page_browser, Browser) or self._browser is page_browser:
+            self._browser_disconnected = True
 
     async def release_page(self, page: Page) -> None:
         """释放页面并递减活跃页面计数。
@@ -233,24 +263,16 @@ class BrowserManager:
         try:
             await asyncio.wait_for(page.close(), timeout=_CLOSE_OP_TIMEOUT)
         except TimeoutError as e:
-            page_browser = getattr(getattr(page, "context", None), "browser", None)
-            async with self._lock:
-                if (
-                    page_browser is None
-                    or not isinstance(page_browser, Browser)
-                    or self._browser is page_browser
-                ):
-                    self._browser_disconnected = True
+            self.mark_page_browser_disconnected(page)
             self._logger.warning(
-                "Timed out closing page after %ss; marking browser disconnected: %s",
+                "Timed out closing page after %ss: %s",
                 _CLOSE_OP_TIMEOUT,
                 safe_exception_for_log(e),
             )
         except Exception as e:
             self._logger.warning("Failed to close page: %s", safe_exception_for_log(e))
         finally:
-            async with self._lock:
-                self._active_pages = max(0, self._active_pages - 1)
+            self._decrement_active_pages()
 
     async def shutdown(self) -> None:
         """关闭浏览器与 Playwright 实例。

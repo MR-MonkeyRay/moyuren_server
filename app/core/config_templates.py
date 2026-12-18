@@ -104,6 +104,7 @@ class TemplateRenderConfig(BaseModel):
     remote_resource_cache_ttl_sec: int = 7 * 24 * 60 * 60
     remote_resource_timeout_sec: float = 5.0
     page_load_timeout_sec: float = 10.0
+    render_timeout_sec: float = Field(default=60.0, gt=0, le=300, allow_inf_nan=False)
     font_ready_timeout_sec: float = 2.0
     remote_resource_max_size_kb: int = 5120
     remote_resource_max_redirects: int = Field(default=5, ge=0, le=20, strict=True)

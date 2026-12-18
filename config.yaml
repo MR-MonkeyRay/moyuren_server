@@ -120,6 +120,7 @@ templates:
     remote_resource_cache_ttl_sec: 604800  # 远程字体等静态资源磁盘缓存有效期（默认 7 天）
     remote_resource_timeout_sec: 5.0       # 单个远程资源下载超时秒数
     page_load_timeout_sec: 10.0            # 页面 DOM 加载与最终截图各自的超时秒数
+    render_timeout_sec: 60.0               # 单次渲染从创建页面到 JPEG 编码完成的总预算（秒），应大于各分项超时
     font_ready_timeout_sec: 2.0            # 等待页面字体就绪的最长秒数（超时直接截图不卡死）
     remote_resource_max_size_kb: 5120      # 单个远程资源大小上限（KB）
     remote_resource_max_redirects: 5       # 远程资源最大重定向跳数（逐跳校验下方域名白名单；0 禁止重定向）

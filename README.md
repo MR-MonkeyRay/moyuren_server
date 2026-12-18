@@ -286,6 +286,7 @@ uvicorn app.main:app
 | `themes.{enabled,festival_themes,season_themes}` | `true` / 春节·中秋·国庆映射 / `true` | 主题匹配优先级：法定休假区间 → 当日农/公历节日 → 除夕至元宵春节期 → 当前节气季节 → `default` |
 | `remote_resource_cache_enabled` / `remote_resource_cache_ttl_sec` | `true` / `604800` | 远程渲染资源（如回退字体）磁盘缓存开关及有效期（秒） |
 | `remote_resource_timeout_sec` / `page_load_timeout_sec` / `font_ready_timeout_sec` | `5.0` / `10.0` / `2.0` | 远程资源下载、页面加载与截图、字体就绪等待各自的超时上限（`(0, 60]` 秒） |
+| `render_timeout_sec` | `60.0` | 每个模板从创建页面到 JPEG 编码完成的总预算（`(0, 300]` 秒），正式生成和预览均适用。应大于各分项超时，并为重试留出余量；超时后的页面清理另计。 |
 | `remote_resource_max_size_kb` / `remote_resource_max_redirects` | `5120` / `5` | 单个远程资源体积上限（`1`–`51200` KB）与最大重定向跳数（`0`–`20`，逐跳校验域名白名单） |
 | `allowed_resource_hosts` | Google Fonts 四域名 | 允许加载远程 HTTP(S) 资源的裸域名白名单（自动放行其子域名；`[]` 禁用一切远程 HTTP(S) 资源，`data:`/`blob:` 不受限） |
 | `text_limits.{news_item,news_items,fun_content,kfc_text,daily_english_definition,daily_english_translation,holiday_name}` | `120` / `15` / `300` / `300` / `200` / `200` / `20` | 外部文本截断字符上限（含末尾 `…`）与新闻最大条数，渲染与每日落盘 JSON 共用 |
