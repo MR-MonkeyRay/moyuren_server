@@ -37,3 +37,9 @@ updates:
     open-pull-requests-limit: 5
     commit-message:
       prefix: "chore(deps)"
+    # 锁定 Python 主/次版本与 CI 一致，仅允许补丁版本更新，避免提前升级至如 3.15
+    ignore:
+      - dependency-name: "python"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"

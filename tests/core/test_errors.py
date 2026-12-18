@@ -7,6 +7,8 @@ from app.core.errors import (
     ConfigError,
     ErrorCode,
     FetchError,
+    GenerationBusyError,
+    GenerationCooldownError,
     RenderError,
     StorageError,
     error_response,
@@ -184,6 +186,25 @@ class TestStorageError:
         """验证 StorageError 是 AppError 的实例。"""
         error = StorageError()
         assert isinstance(error, AppError)
+
+
+class TestGenerationCooldownError:
+    """测试 GenerationCooldownError 类。"""
+
+    def test_inherits_busy_error_and_normalizes_retry_after(self) -> None:
+        """验证冷却异常继承 GenerationBusyError，错误码为 GENERATION_BUSY 且 retry_after 向上取整至少为 1。"""
+        error = GenerationCooldownError(retry_after=12.3)
+
+        assert isinstance(error, GenerationBusyError)
+        assert isinstance(error, AppError)
+        assert error.code == ErrorCode.GENERATION_BUSY
+        assert error.retry_after == 13
+        assert "failed" in error.message.lower()
+
+    @pytest.mark.parametrize(("raw", "expected"), [(0, 1), (-3, 1), (0.01, 1), (1, 1), (45, 45)])
+    def test_retry_after_floor_and_ceil(self, raw: int | float, expected: int) -> None:
+        """验证 retry_after 始终向上取整且不少于 1 秒。"""
+        assert GenerationCooldownError(retry_after=raw).retry_after == expected
 
 
 class TestErrorResponse:

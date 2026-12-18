@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, Response
 
 from app.api.v1.moyuren import get_moyuren
 from app.core.config import TemplateRenderConfig
-from app.core.errors import StorageError
+from app.core.errors import GenerationCooldownError, StorageError
 from app.core.services import AppServices
 from app.services.generator import GenerationBusyError
 
@@ -75,7 +75,7 @@ async def test_missing_image_regenerates_and_reloads(
     cache_dir = Path(api_request.app.state.config.paths.cache_dir)
 
     async def regenerate(
-        app: FastAPI, template_name: str | None = None,
+        app: FastAPI, template_name: str | None = None, *, on_demand: bool = False,
     ) -> dict[str, str]:
         (cache_dir / "images" / "regenerated.jpg").write_bytes(b"image")
         _save_data(cache_dir, {"moyuren": "regenerated.jpg"})
@@ -87,7 +87,7 @@ async def test_missing_image_regenerates_and_reloads(
     ):
         response = await _get_response(api_request, encode, template)
 
-    generate.assert_awaited_once_with(api_request.app, template_name="moyuren")
+    generate.assert_awaited_once_with(api_request.app, template_name="moyuren", on_demand=True)
     assert response.status_code == 200
     if isinstance(response, FileResponse):
         assert Path(response.path).name == "regenerated.jpg"
@@ -109,13 +109,46 @@ async def test_generation_busy_response(
     ):
         response = await _get_response(api_request, encode)
 
-    generate.assert_awaited_once_with(api_request.app, template_name=None if missing_data else "moyuren")
+    generate.assert_awaited_once_with(
+        api_request.app, template_name=None if missing_data else "moyuren", on_demand=True
+    )
     assert response.status_code == 503
     assert response.headers["Retry-After"] == "5"
     assert json.loads(bytes(response.body))["error"] == {
         "code": "GENERATION_5002",
         "message": "Image generation in progress, another process is generating the image",
     }
+
+
+@pytest.mark.parametrize(("retry_after", "expected_header"), [(0.2, "1"), (42.1, "43")])
+@pytest.mark.parametrize("missing_data", [False, True])
+async def test_generation_cooldown_response(
+    api_request: Request,
+    retry_after: float,
+    expected_header: str,
+    missing_data: bool,
+) -> None:
+    """冷却期拒绝时返回 503、GENERATION_5002 与向上取整且至少为 1 的 Retry-After。"""
+    if missing_data:
+        (Path(api_request.app.state.config.paths.cache_dir) / "data" / "2026-02-10.json").unlink()
+    with (
+        patch("app.api.v1.moyuren.today_business", return_value=date(2026, 2, 10)),
+        patch(
+            "app.api.v1.moyuren.generate_and_save_image",
+            side_effect=GenerationCooldownError(retry_after=retry_after),
+        ) as generate,
+    ):
+        response = await _get_response(api_request)
+
+    generate.assert_awaited_once_with(
+        api_request.app, template_name=None if missing_data else "moyuren", on_demand=True
+    )
+    assert response.status_code == 503
+    assert response.headers["Retry-After"] == expected_header
+    body = json.loads(bytes(response.body))["error"]
+    assert body["code"] == "GENERATION_5002"
+    assert "failed" in body["message"].lower()
+    assert "try again" in body["message"].lower()
 
 
 @pytest.mark.parametrize("missing_data", [False, True])
@@ -129,7 +162,9 @@ async def test_generation_failure_response(api_request: Request, missing_data: b
     ):
         response = await _get_response(api_request)
 
-    generate.assert_awaited_once_with(api_request.app, template_name=None if missing_data else "moyuren")
+    generate.assert_awaited_once_with(
+        api_request.app, template_name=None if missing_data else "moyuren", on_demand=True
+    )
     assert response.status_code == 500
     assert json.loads(bytes(response.body))["error"]["code"] == "GENERATION_5001"
 
@@ -143,7 +178,7 @@ async def test_image_still_missing_after_regeneration(api_request: Request, enco
     ):
         response = await _get_response(api_request, encode)
 
-    generate.assert_awaited_once_with(api_request.app, template_name="moyuren")
+    generate.assert_awaited_once_with(api_request.app, template_name="moyuren", on_demand=True)
     assert response.status_code == 404
     assert json.loads(bytes(response.body))["error"]["code"] == "STORAGE_4003"
 
@@ -183,7 +218,7 @@ async def test_configured_template_without_filename_recovers(
     _save_data(cache_dir, {})
 
     async def regenerate(
-        app: FastAPI, template_name: str | None = None,
+        app: FastAPI, template_name: str | None = None, *, on_demand: bool = False,
     ) -> dict[str, str]:
         (cache_dir / "images" / "regenerated.jpg").write_bytes(b"image")
         _save_data(cache_dir, {"moyuren": "regenerated.jpg"})
@@ -195,7 +230,7 @@ async def test_configured_template_without_filename_recovers(
     ):
         response = await _get_response(api_request, template=template)
 
-    generate.assert_awaited_once_with(api_request.app, template_name=template)
+    generate.assert_awaited_once_with(api_request.app, template_name=template, on_demand=True)
     assert response.status_code == 200
 
 
@@ -225,7 +260,7 @@ async def test_missing_default_image_regenerates_first_template(api_request: Req
     ):
         response = await _get_response(api_request)
 
-    generate.assert_awaited_once_with(api_request.app, template_name="custom")
+    generate.assert_awaited_once_with(api_request.app, template_name="custom", on_demand=True)
     assert response.status_code == 404
 
 
@@ -244,7 +279,7 @@ async def test_only_selected_image_triggers_recovery(
         response = await _get_response(api_request, template=template)
 
     if template == "custom":
-        generate.assert_awaited_once_with(api_request.app, template_name="custom")
+        generate.assert_awaited_once_with(api_request.app, template_name="custom", on_demand=True)
         assert response.status_code == 404
     else:
         generate.assert_not_awaited()
@@ -260,7 +295,7 @@ async def test_missing_json_does_not_generate_twice(
     (cache_dir / "data" / "2026-02-10.json").unlink()
 
     async def regenerate(
-        app: FastAPI, template_name: str | None = None,
+        app: FastAPI, template_name: str | None = None, *, on_demand: bool = False,
     ) -> dict[str, str]:
         _save_data(cache_dir, {"moyuren": "missing.jpg"})
         return {"moyuren": "missing.jpg"}
@@ -271,7 +306,7 @@ async def test_missing_json_does_not_generate_twice(
     ):
         response = await _get_response(api_request, template=template)
 
-    generate.assert_awaited_once_with(api_request.app, template_name=None)
+    generate.assert_awaited_once_with(api_request.app, template_name=None, on_demand=True)
     assert response.status_code == 404
     assert json.loads(bytes(response.body))["error"]["code"] == "STORAGE_4003"
 
@@ -285,7 +320,7 @@ async def test_matching_etag_does_not_hide_missing_image(api_request: Request) -
     ):
         response = await _get_response(api_request)
 
-    generate.assert_awaited_once_with(api_request.app, template_name="moyuren")
+    generate.assert_awaited_once_with(api_request.app, template_name="moyuren", on_demand=True)
     assert response.status_code == 404
     assert json.loads(bytes(response.body))["error"]["code"] == "STORAGE_4003"
 
@@ -323,7 +358,7 @@ async def test_missing_image_generates_only_selected_template(
         response = await _get_response(api_request, template=template)
 
     generate.assert_awaited_once_with(
-        api_request.app, template_name="first" if template is None else "custom",
+        api_request.app, template_name="first" if template is None else "custom", on_demand=True,
     )
     assert response.status_code == 404
 
@@ -337,5 +372,5 @@ async def test_missing_image_without_known_template_generates_all(api_request: R
     ):
         response = await _get_response(api_request)
 
-    generate.assert_awaited_once_with(api_request.app, template_name=None)
+    generate.assert_awaited_once_with(api_request.app, template_name=None, on_demand=True)
     assert response.status_code == 404

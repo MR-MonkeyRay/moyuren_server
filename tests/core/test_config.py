@@ -527,6 +527,46 @@ class TestStockIndexSource:
         ]
         assert config.cache_ttl_sec == 60
 
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [
+            (None, None),
+            ("  ", None),
+            (" https://quotes.example.com/q= ", "https://quotes.example.com/q="),
+        ],
+    )
+    def test_fallback_quote_url_normalization(
+        self, value: str | None, expected: str | None
+    ) -> None:
+        """空值禁用备用行情源，其余去除首尾空白。"""
+        config = StockIndexSource(
+            quote_url="https://api.example.com/quote",
+            fallback_quote_url=value,
+            secids=[{"secid": "1.000001", "name": "上证指数", "market": "A"}],
+            market_timezones={"A": "Asia/Shanghai"},
+        )
+        assert config.fallback_quote_url == expected
+
+    @pytest.mark.parametrize(
+        "overrides",
+        [
+            {"fallback_quote_url": "qt.gtimg.cn/q="},
+            {"secids": [{"secid": "100.HSI", "name": "恒生指数", "market": "A", "fallback_symbol": "HSI"}]},
+            {"secids": [{"secid": "100.HSI", "name": "恒生指数", "market": "A", "fallback_symbol": "hkHSI,sh1"}]},
+        ],
+    )
+    def test_rejects_invalid_fallback_settings(self, overrides: dict[str, object]) -> None:
+        """备用行情地址与代码格式无效时拒绝加载。"""
+        with pytest.raises(ValidationError):
+            StockIndexSource.model_validate(
+                {
+                    "quote_url": "https://api.example.com/quote",
+                    "secids": [{"secid": "1.000001", "name": "上证指数", "market": "A"}],
+                    "market_timezones": {"A": "Asia/Shanghai"},
+                    **overrides,
+                }
+            )
+
     def test_object_items_preserve_configured_order_and_names(self) -> None:
         """验证对象条目会规范化代码，同时保留顺序和名称。"""
         config = StockIndexSource(
@@ -657,6 +697,18 @@ class TestTemplateRenderConfig:
         with pytest.raises(ValidationError):
             TemplateRenderConfig.model_validate({"remote_resource_max_redirects": limit})
 
+    def test_generation_failure_cooldown_sec_defaults_and_bounds(self) -> None:
+        """失败冷却秒数默认 60，允许 0（禁用）至 3600。"""
+        assert TemplateRenderConfig().generation_failure_cooldown_sec == 60
+        assert TemplateRenderConfig(generation_failure_cooldown_sec=0).generation_failure_cooldown_sec == 0
+        assert TemplateRenderConfig(generation_failure_cooldown_sec=3600).generation_failure_cooldown_sec == 3600
+
+    @pytest.mark.parametrize("cooldown", [-1, 3601, 1.5, True, False, "60"])
+    def test_rejects_invalid_generation_failure_cooldown_sec(self, cooldown: object) -> None:
+        """失败冷却秒数拒绝越界值、浮点数、字符串与布尔值。"""
+        with pytest.raises(ValidationError):
+            TemplateRenderConfig.model_validate({"generation_failure_cooldown_sec": cooldown})
+
     def test_default_resource_hosts(self) -> None:
         """默认仅允许现有的字体 CDN 主机。"""
         assert TemplateRenderConfig().allowed_resource_hosts == [
@@ -726,6 +778,18 @@ class TestTemplateRenderConfig:
         with pytest.raises(ValidationError) as exc_info:
             TemplateRenderConfig(page_load_timeout_sec=0)
         assert "page_load_timeout_sec must be positive" in str(exc_info.value)
+
+    def test_render_timeout_budget(self) -> None:
+        """总预算可独立设置，不要求调整其他超时。"""
+        assert TemplateRenderConfig().render_timeout_sec == 60.0
+        assert TemplateRenderConfig(render_timeout_sec=0.1).render_timeout_sec == 0.1
+        assert TemplateRenderConfig(render_timeout_sec=300).render_timeout_sec == 300.0
+
+    @pytest.mark.parametrize("value", [0, -1, 300.1, float("nan"), float("inf"), float("-inf")])
+    def test_invalid_render_timeout(self, value: float) -> None:
+        """总预算只接受 (0, 300] 内的有限秒数。"""
+        with pytest.raises(ValidationError, match="render_timeout_sec"):
+            TemplateRenderConfig(render_timeout_sec=value)
 
     def test_font_ready_timeout_exceeds_60_raises_error(self) -> None:
         """验证字体就绪超时时间超过 60 秒时会报错。"""

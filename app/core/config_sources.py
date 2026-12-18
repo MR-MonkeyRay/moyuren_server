@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 _FUN_CONTENT_ENDPOINT_NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_]*$")
 _STOCK_INDEX_SECID_PATTERN = re.compile(r"^\d+\.[A-Za-z0-9]+$")
+_STOCK_FALLBACK_SYMBOL_PATTERN = re.compile(r"^[a-z]{2}[A-Za-z0-9.]+$")
 _HOST_LABEL_PATTERN = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 
 def _normalize_hostname(value: str) -> str:
@@ -268,7 +269,11 @@ class DailyEnglishSource(DataSourceBase):
 
 
 class StockIndexItem(BaseModel):
-    """单个股票指数配置项（由 secid 自动提取指数代码 code）。"""
+    """单个股票指数配置项（由 secid 自动提取指数代码 code）。
+
+    Attributes:
+        fallback_symbol: 备用行情源中的代码（如 ``hkHSI``）；未配置时沪深指数与内置境外指数自动推导。
+    """
 
     model_config = ConfigDict(extra="forbid")
 
@@ -276,6 +281,15 @@ class StockIndexItem(BaseModel):
     code: str = ""
     name: str
     market: str
+    fallback_symbol: str | None = None
+
+    @field_validator("fallback_symbol")
+    @classmethod
+    def validate_fallback_symbol(cls, value: str | None) -> str | None:
+        """要求备用行情代码为两位小写市场前缀加字母、数字或点号。"""
+        if value is not None and not _STOCK_FALLBACK_SYMBOL_PATTERN.fullmatch(value):
+            raise ValueError("fallback_symbol must look like 'sh000001' or 'hkHSI'")
+        return value
 
     @model_validator(mode="before")
     @classmethod
@@ -299,6 +313,7 @@ class StockIndexSource(DataSourceBase):
 
     type: Literal["stock_index"] = "stock_index"
     quote_url: str
+    fallback_quote_url: str | None = "https://qt.gtimg.cn/q="
     secids: list[StockIndexItem] = Field(min_length=1)
     market_timezones: dict[str, str]
     cache_ttl_sec: int = 60
@@ -310,6 +325,17 @@ class StockIndexSource(DataSourceBase):
         if not value:
             raise ValueError("quote_url cannot be empty")
         return value
+
+    @field_validator("fallback_quote_url")
+    @classmethod
+    def validate_fallback_quote_url(cls, value: str | None) -> str | None:
+        """将空白备用行情地址归一为 None（禁用），其余要求以 http:// 或 https:// 开头。"""
+        if value is None or not value.strip():
+            return None
+        normalized = value.strip()
+        if not normalized.startswith(("http://", "https://")):
+            raise ValueError("fallback_quote_url must start with http:// or https://")
+        return normalized
 
     @field_validator("market_timezones")
     @classmethod

@@ -14,6 +14,11 @@ from app.core.network import create_async_client, safe_exception_for_log
 from app.services.daily_cache import DailyCache
 from app.services.instances import InstanceRouter
 
+# 今日价与回收价的最大相对偏差；真实行情通常在 1% 以内，远超该值说明上游数据错乱
+_MAX_PRICE_GAP_RATIO = 0.15
+# 今日价允许越出当日高低价区间的相对误差，容忍上游字段刷新不同步
+_DAY_RANGE_TOLERANCE = 0.02
+
 
 def parse_positive_finite_price(value: Any) -> float | None:
     """解析并校验正有限浮点数价格，拒绝布尔值、空串、NaN/Inf 及非正数。
@@ -67,6 +72,32 @@ def parse_optional_finite_float(value: Any) -> float | None:
     return num if math.isfinite(num) else None
 
 
+def is_plausible_gold_quote(
+    today_price: float,
+    sell_price: float,
+    high_price: float | None = None,
+    low_price: float | None = None,
+) -> bool:
+    """校验金价各字段是否自洽，用于剔除返回错乱数据的公共实例。
+
+    Args:
+        today_price: 今日金价。
+        sell_price: 回收价。
+        high_price: 可选当日最高价。
+        low_price: 可选当日最低价。
+
+    Returns:
+        买卖价偏差合理，且高低价（如提供）不倒挂并能覆盖今日价时返回 True。
+    """
+    if abs(today_price - sell_price) > today_price * _MAX_PRICE_GAP_RATIO:
+        return False
+    if high_price is not None and low_price is not None and low_price > high_price:
+        return False
+    if high_price is not None and today_price > high_price * (1 + _DAY_RANGE_TOLERANCE):
+        return False
+    return low_price is None or today_price >= low_price * (1 - _DAY_RANGE_TOLERANCE)
+
+
 class GoldPriceService:
     """获取金价数据的服务。"""
 
@@ -111,7 +142,7 @@ class GoldPriceService:
                 yield client
 
     def _parse_response(self, data: Any) -> dict[str, Any] | None:
-        """解析金价 API 响应并严格校验数值有限性与正值约束。
+        """解析金价 API 响应并严格校验数值有限性、正值约束与各价格字段的自洽性。
 
         Returns:
             解析成功返回含 today_price、sell_price、unit（及可选真实涨跌字段）的字典，否则 None。
@@ -135,12 +166,23 @@ class GoldPriceService:
             if isinstance(metal, dict) and metal.get("name") == "今日金价":
                 today_raw = metal.get("today_price")
                 sell_raw = metal.get("sell_price")
-                if (
-                    parse_positive_finite_price(today_raw) is None
-                    or parse_positive_finite_price(sell_raw) is None
-                ):
+                today_price = parse_positive_finite_price(today_raw)
+                sell_price = parse_positive_finite_price(sell_raw)
+                if today_price is None or sell_price is None:
                     self._logger.warning(
                         "Invalid gold price numeric fields in API response"
+                    )
+                    return None
+                if not is_plausible_gold_quote(
+                    today_price,
+                    sell_price,
+                    parse_positive_finite_price(metal.get("high_price")),
+                    parse_positive_finite_price(metal.get("low_price")),
+                ):
+                    self._logger.warning(
+                        "Implausible gold price in API response: today=%s, sell=%s",
+                        today_price,
+                        sell_price,
                     )
                     return None
 
@@ -226,7 +268,7 @@ class CachedGoldPriceService(DailyCache[dict[str, Any]]):
         )
 
     def is_cache_valid(self) -> bool:
-        """检查缓存是否未过期且包含合法正有限数值。"""
+        """检查缓存是否未过期且包含合法、自洽的价格。"""
         if not super().is_cache_valid():
             return False
         return self.load_cache() is not None
@@ -236,12 +278,18 @@ class CachedGoldPriceService(DailyCache[dict[str, Any]]):
         data = super().load_cache()
         if not isinstance(data, dict):
             return None
-        if (
-            parse_positive_finite_price(data.get("today_price")) is None
-            or parse_positive_finite_price(data.get("sell_price")) is None
-        ):
+        today_price = parse_positive_finite_price(data.get("today_price"))
+        sell_price = parse_positive_finite_price(data.get("sell_price"))
+        if today_price is None or sell_price is None:
             self.logger.warning(
                 "Ignoring invalid cached gold_price entry with non-positive/non-finite price"
+            )
+            return None
+        if not is_plausible_gold_quote(today_price, sell_price):
+            self.logger.warning(
+                "Ignoring implausible cached gold_price entry: today=%s, sell=%s",
+                today_price,
+                sell_price,
             )
             return None
         return data

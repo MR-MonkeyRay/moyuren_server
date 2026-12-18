@@ -118,6 +118,7 @@ def build_services(
             stock_index_source,
             proxy_url=config.network.proxy_url,
             http_client=http_client,
+            cache_dir=daily_cache_dir,
         )
         if stock_index_source
         else None

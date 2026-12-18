@@ -2,15 +2,17 @@
 
 import asyncio
 import logging
+import math
+import re
 import time
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, cast
 
 from fastapi import FastAPI
 
 from app.core.config import NotifyTrigger
-from app.core.errors import GenerationBusyError, StorageError
+from app.core.errors import GenerationBusyError, GenerationCooldownError, StorageError
 from app.core.filelock import FileLockTimeout, async_file_lock, run_in_thread_shielded
 from app.core.metrics import (
     GenerationResult,
@@ -22,10 +24,12 @@ from app.core.services import AppServices
 from app.models.schemas import DailyDataFile, ImageVariant
 from app.services.cache import CacheCleaner
 from app.services.calendar import get_display_timezone, now_business
+from app.services.compute_helpers import close_a_shares_on_holidays
 from app.services.daily_cache import DailyCache
 from app.services.variants import generate_variants
 
 INFLIGHT_WAIT_TIMEOUT_SEC = 90
+_IMAGE_TIMESTAMP_PATTERN = re.compile(r"_(\d{8}_\d{6})\.jpg$")
 
 # 保留后台清理任务的引用，直到完成回调将其释放。
 _cleanup_tasks: set[asyncio.Task[None]] = set()
@@ -60,6 +64,15 @@ def _cached_image_exists(images_dir: Path, filename: str) -> bool:
         return image_path.resolve().parent == images_dir.resolve() and image_path.is_file()
     except (OSError, ValueError):
         return False
+
+
+def _image_snapshot_time(filename: object) -> datetime:
+    """解析图片文件名中的业务快照时间（同一轮生成的图片相同）；无法解析时视为最旧。"""
+    match = _IMAGE_TIMESTAMP_PATTERN.search(filename) if isinstance(filename, str) else None
+    try:
+        return datetime.strptime(match[1], "%Y%m%d_%H%M%S") if match else datetime.min
+    except ValueError:
+        return datetime.min
 
 
 def _read_latest_filename(data_file: Path, template_name: str | None = None) -> str | None:
@@ -289,9 +302,10 @@ class ImageGenerator:
     """应用内共享图片生成任务，避免重复获取数据和渲染。"""
 
     def __init__(self) -> None:
-        """初始化当前任务及其覆盖的模板集合。"""
+        """初始化当前任务、覆盖的模板集合与按模板记录的失败冷却状态。"""
         self._task: asyncio.Task[dict[str, str]] | None = None
         self._templates: frozenset[str] = frozenset()
+        self._failed_at: dict[str, float] = {}
         self._notification_tasks: set[asyncio.Task[None]] = set()
         self._notification_images: dict[str, str] = {}
         self._notification_data: dict[str, Any] | None = None
@@ -301,36 +315,100 @@ class ImageGenerator:
         app: FastAPI,
         template_name: str | None = None,
         trigger: NotifyTrigger = "manual",
+        *,
+        on_demand: bool = False,
     ) -> dict[str, str]:
         """复用已覆盖目标模板的在途生成任务；若未覆盖则等在途任务结束后补渲缺失模板。"""
         deadline = asyncio.get_running_loop().time() + INFLIGHT_WAIT_TIMEOUT_SEC
         while self._task is not None and not self._task.done():
             task = self._task
-            covered = template_name is None or template_name in self._templates
+            # 全模板请求须由在途任务覆盖全部已配置模板，否则等其结束后另起一轮
+            targets = (
+                frozenset((template_name,)) if template_name
+                else frozenset(item.name for item in app.state.config.get_templates_config().items)
+            )
+            covered = targets <= self._templates
             wait_timeout = asyncio.timeout_at(deadline)
             try:
                 # shield 保证单个等待方断连或超时退出时，不取消其他请求正在共享的底层生成任务
                 async with wait_timeout:
                     result = await asyncio.shield(task)
             except TimeoutError as exc:
-                if not wait_timeout.expired():
+                if wait_timeout.expired():
+                    app.state.logger.info("Image generation wait timed out (in-process)")
+                    raise GenerationBusyError("Image generation wait timed out") from exc
+                if covered:
                     raise
-                app.state.logger.info("Image generation wait timed out (in-process)")
-                raise GenerationBusyError("Image generation wait timed out") from exc
+                continue
+            except Exception:
+                if covered:
+                    raise
+                continue
             if covered:
                 return result
 
-        # 此处同步读取模板配置，确保从退出上方 while 检查到挂载 self._task 之间无 await 挂起点，防止并发协程重复建任务
+        # 此处同步读取模板配置并检查冷却，确保从退出上方 while 检查到挂载 self._task 之间无 await 挂起点，防止并发协程重复建任务
         templates_config = app.state.config.get_templates_config()
-        self._templates = frozenset(
-            [template_name] if template_name else (item.name for item in templates_config.items)
-        )
+        configured = frozenset(item.name for item in templates_config.items)
+        targets = frozenset((template_name,)) if template_name else configured
+        if on_demand:
+            remaining = self._cooldown_remaining(
+                targets, templates_config.config.generation_failure_cooldown_sec
+            )
+            if remaining > 0:
+                app.state.logger.info(
+                    "On-demand generation rejected during failure cooldown (template=%s, remaining=%.1fs)",
+                    template_name or "all",
+                    remaining,
+                )
+                raise GenerationCooldownError(retry_after=remaining)
+        self._templates = targets
         task = asyncio.create_task(
-            self._generate_and_save_image(app, template_name, trigger)
+            self._run_and_record(app, template_name, trigger, targets, configured)
         )
         self._task = task
         task.add_done_callback(self._generation_done)
         return await asyncio.shield(task)
+
+    def _cooldown_remaining(self, targets: frozenset[str], cooldown_sec: int) -> float:
+        """返回距任一目标模板可再次按需生成的最短秒数；非正数表示无需等待。"""
+        now = time.monotonic()
+        return min(
+            (self._failed_at.get(name, -math.inf) + cooldown_sec - now for name in targets),
+            default=0.0,
+        )
+
+    async def _run_and_record(
+        self,
+        app: FastAPI,
+        template_name: str | None,
+        trigger: NotifyTrigger,
+        targets: frozenset[str],
+        configured: frozenset[str],
+    ) -> dict[str, str]:
+        """执行生成，并在任务结束前更新各模板的失败时间；锁繁忙与取消不算失败。"""
+        images: dict[str, str] = {}
+        try:
+            images = await self._generate_and_save_image(app, template_name, trigger)
+        except GenerationBusyError:
+            raise
+        except Exception:
+            self._record_failures(targets, configured, images)
+            raise
+        self._record_failures(targets, configured, images)
+        return images
+
+    def _record_failures(
+        self, targets: frozenset[str], configured: frozenset[str], images: dict[str, str]
+    ) -> None:
+        """将未出图的目标模板记为刚刚失败，清除已成功或已移出配置的模板记录。"""
+        now = time.monotonic()
+        failed = dict.fromkeys((targets & configured) - images.keys(), now)
+        self._failed_at = {
+            name: failed_at
+            for name, failed_at in (self._failed_at | failed).items()
+            if name in configured and name not in images
+        }
 
     def _generation_done(self, task: asyncio.Task[dict[str, str]]) -> None:
         """清理已结束的任务引用，并消费未捕获异常以抑制 asyncio 未取异常告警。"""
@@ -454,17 +532,27 @@ class ImageGenerator:
                 now = now_business()
                 business_date = now.date()
                 pre_cached: dict[str, str] = {}
-                # 拿到跨进程锁后二次检查：若其他进程或前序任务刚在 10 秒内落盘，直接复用已有图片，仅补渲缺失模板
+                # 拿到跨进程锁后二次检查：若其他进程或前序任务刚在 10 秒内落盘，直接复用最新一轮的图片，仅补渲缺失或属于更早轮次的模板。
+                # 轮次按文件名中的快照时间区分，不看文件写入时间：单轮渲染可能超过 10 秒，先出的图不应被当成旧图
                 today_str = business_date.isoformat()
                 data_file = data_dir / f"{today_str}.json"
                 if data_file.exists():
                     data = _read_data_file(data_file)
                     if data and _is_recently_updated(data, threshold_sec=10):
+                        images = data.get("images")
+                        latest = max(
+                            map(_image_snapshot_time, images.values() if isinstance(images, dict) else ()),
+                            default=datetime.min,
+                        )
                         cached_results: dict[str, str] = {}
                         missing_templates = []
                         for t in templates_to_render:
                             fn = _read_latest_filename(data_file, t.name)
-                            if fn and _cached_image_exists(images_dir, fn):
+                            if (
+                                fn
+                                and latest - _image_snapshot_time(fn) < timedelta(seconds=10)
+                                and _cached_image_exists(images_dir, fn)
+                            ):
                                 cached_results[t.name] = fn
                             else:
                                 missing_templates.append(t)
@@ -474,7 +562,7 @@ class ImageGenerator:
                                 len(templates_to_render),
                             )
                             return cached_results
-                        # 仅渲染缺失的模板，保留已缓存的结果
+                        # 仅渲染缺失或陈旧的模板，保留已缓存的结果
                         templates_to_render = missing_templates
                         pre_cached = cached_results
                         logger.info(
@@ -613,10 +701,12 @@ async def generate_and_save_image(
     app: FastAPI,
     template_name: str | None = None,
     trigger: NotifyTrigger = "manual",
+    *,
+    on_demand: bool = False,
 ) -> dict[str, str]:
     """通过应用服务容器生成图片或等待已有任务。"""
     services: AppServices = app.state.services
-    return await services.generator.generate(app, template_name, trigger)
+    return await services.generator.generate(app, template_name, trigger, on_demand=on_demand)
 
 
 def build_daily_data_payload(
@@ -708,7 +798,11 @@ def build_daily_data_payload(
         "fun_content": fun_content,
         "kfc_content": kfc_content,
         "kfc_content_full": template_data.get("kfc_content"),
-        "stock_indices": raw_data.get("stock_indices"),
+        "stock_indices": close_a_shares_on_holidays(
+            raw_data.get("stock_indices"),
+            raw_data.get("holidays"),
+            datetime.fromtimestamp(updated_at / 1000, tz=timezone.utc),
+        ),
         "gold_price": raw_data.get("gold_price"),
         "daily_english": template_data.get("daily_english"),
         "is_stale": bool(freshness.get("is_stale", False)),

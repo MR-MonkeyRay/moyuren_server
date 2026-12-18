@@ -14,7 +14,13 @@ from app.api.v1.common import build_image_url as _build_image_url
 from app.api.v1.common import cache_etag as _cache_etag
 from app.api.v1.common import check_not_modified as _check_not_modified
 from app.core.config import AppConfig
-from app.core.errors import ErrorCode, StorageError, error_response, get_http_status
+from app.core.errors import (
+    ErrorCode,
+    GenerationCooldownError,
+    StorageError,
+    error_response,
+    get_http_status,
+)
 from app.models.schemas import DailyDataFile, ErrorResponse, ImageVariant
 from app.services.calendar import today_business
 from app.services.generator import GenerationBusyError, generate_and_save_image
@@ -201,7 +207,16 @@ async def _generate_on_demand(
 ) -> JSONResponse | None:
     """按需生成图片，并将生成错误转换为响应。"""
     try:
-        await generate_and_save_image(request.app, template_name=template_name)
+        await generate_and_save_image(
+            request.app, template_name=template_name, on_demand=True
+        )
+    except GenerationCooldownError as exc:
+        logger.info("Generation in failure cooldown, returning 503 with Retry-After=%d", exc.retry_after)
+        return JSONResponse(
+            content=error_response(code=ErrorCode.GENERATION_BUSY, message=exc.message),
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            headers={"Retry-After": str(exc.retry_after)},
+        )
     except GenerationBusyError:
         logger.info("Generation in progress, returning 503 with Retry-After")
         return JSONResponse(
@@ -612,7 +627,7 @@ def _handle_image_response(
         304: {"description": "内容未变更（命中客户端条件请求缓存）"},
         400: {"model": ErrorResponse, "description": "日期格式非法或请求参数组合无效"},
         404: {"model": ErrorResponse, "description": "指定日期数据、模板或历史图片文件不存在"},
-        503: {"model": ErrorResponse, "description": "当前正在生成图片，请按 Retry-After 稍后重试"},
+        503: {"model": ErrorResponse, "description": "当前正在生成图片或处于失败冷却期，请按 Retry-After 稍后重试"},
     },
 )
 async def get_moyuren(
