@@ -56,6 +56,8 @@ from app.services.render_resources import (
     write_cached_resource,
 )
 
+_FONT_CLEANUP_TIMEOUT = 5.0
+
 _active_render_degraded: contextvars.ContextVar[list[bool] | None] = contextvars.ContextVar(
     "active_render_degraded", default=None
 )
@@ -340,89 +342,114 @@ class ImageRenderer:
         page = None
         font_requests: _FontRequests | None = None
         tracked_resources: dict[int, _TrackedResource] = {}
+        timeout_sec = self.render_config.render_timeout_sec
+        render_timeout = asyncio.timeout(timeout_sec)
         try:
-            self.logger.info(
-                "Creating screenshot page for '%s' (scale=%s, quality=%s)",
-                template_name,
-                device_scale_factor,
-                jpeg_quality,
-            )
-            page = await browser_manager.create_page(
-                {
-                    "width": viewport.width,
-                    "height": viewport.height,
-                    "device_scale_factor": device_scale_factor,
-                }
-            )
-            tracked_resources = self._track_page_requests(page)
-            font_requests = await self._install_resource_cache_routes(
-                page, persist_cache=persist_resource_cache
-            )
-
-            # 设置 HTML 内容时不等待网络空闲，避免远程字体/CDN 请求
-            # 长时间占用网络，导致原本正常的渲染失败。
-            set_content_start = time.monotonic()
-            self.logger.info("Loading HTML into browser for '%s'", template_name)
-            page_load_timeout_ms = self._timeout_ms(
-                self.render_config.page_load_timeout_sec
-            )
-            await page.set_content(
-                html_content,
-                wait_until="domcontentloaded",
-                timeout=page_load_timeout_ms,
-            )
-            ready = await self._wait_for_render_ready(
-                page, template_name, tracked_resources
-            )
-            if not ready:
-                await font_requests.abort_pending()
-            self.logger.info(
-                "Browser content loaded for '%s' (%.1fs)",
-                template_name,
-                time.monotonic() - set_content_start,
-            )
-
-            async with asyncio.timeout(self.render_config.page_load_timeout_sec):
-                use_full_page = await self._fit_viewport_to_content(
-                    page, viewport, template_name
+            async with render_timeout:
+                self.logger.info(
+                    "Creating screenshot page for '%s' (scale=%s, quality=%s)",
+                    template_name,
+                    device_scale_factor,
+                    jpeg_quality,
+                )
+                page = await browser_manager.create_page(
+                    {
+                        "width": viewport.width,
+                        "height": viewport.height,
+                        "device_scale_factor": device_scale_factor,
+                    },
+                    render_timeout=render_timeout,
+                )
+                tracked_resources = self._track_page_requests(page)
+                font_requests = await self._install_resource_cache_routes(
+                    page, persist_cache=persist_resource_cache
                 )
 
-            # 先截取无损 PNG，再经 Pillow 以 4:4:4 色度（subsampling=0）编码为高清 JPEG
-            screenshot_start = time.monotonic()
-            self.logger.info("Capturing screenshot for '%s'", template_name)
-            raw_screenshot = await page.screenshot(
-                type="png",
-                full_page=use_full_page,
-                timeout=page_load_timeout_ms,
-            )
-            if raw_screenshot.startswith(_PNG_MAGIC):
-                screenshot_bytes = await asyncio.to_thread(
-                    _encode_png_to_jpeg, raw_screenshot, jpeg_quality
+                # 设置 HTML 内容时不等待网络空闲，避免远程字体/CDN 请求
+                # 长时间占用网络，导致原本正常的渲染失败。
+                set_content_start = time.monotonic()
+                self.logger.info("Loading HTML into browser for '%s'", template_name)
+                page_load_timeout_ms = self._timeout_ms(
+                    self.render_config.page_load_timeout_sec
                 )
-            else:
-                screenshot_bytes = raw_screenshot
-            self.logger.info(
-                "Screenshot captured for '%s' (%s bytes, %.1fs)",
-                template_name,
-                len(screenshot_bytes),
-                time.monotonic() - screenshot_start,
-            )
+                await page.set_content(
+                    html_content,
+                    wait_until="domcontentloaded",
+                    timeout=page_load_timeout_ms,
+                )
+                ready = await self._wait_for_render_ready(
+                    page, template_name, tracked_resources
+                )
+                if not ready:
+                    await self._abort_font_requests(font_requests, template_name)
+                self.logger.info(
+                    "Browser content loaded for '%s' (%.1fs)",
+                    template_name,
+                    time.monotonic() - set_content_start,
+                )
 
-            return screenshot_bytes
+                async with asyncio.timeout(self.render_config.page_load_timeout_sec):
+                    use_full_page = await self._fit_viewport_to_content(
+                        page, viewport, template_name
+                    )
+
+                # 先截取无损 PNG，再经 Pillow 以 4:4:4 色度（subsampling=0）编码为高清 JPEG
+                screenshot_start = time.monotonic()
+                self.logger.info("Capturing screenshot for '%s'", template_name)
+                raw_screenshot = await page.screenshot(
+                    type="png",
+                    full_page=use_full_page,
+                    timeout=page_load_timeout_ms,
+                )
+                if raw_screenshot.startswith(_PNG_MAGIC):
+                    screenshot_bytes = await asyncio.to_thread(
+                        _encode_png_to_jpeg, raw_screenshot, jpeg_quality
+                    )
+                else:
+                    screenshot_bytes = raw_screenshot
+                self.logger.info(
+                    "Screenshot captured for '%s' (%s bytes, %.1fs)",
+                    template_name,
+                    len(screenshot_bytes),
+                    time.monotonic() - screenshot_start,
+                )
+
+                return screenshot_bytes
 
         except Exception as e:
             self._log_pending_render_resources(template_name, tracked_resources)
-            self.logger.error("Screenshot generation failed: %s", e)
+            if isinstance(e, TimeoutError) and render_timeout.expired():
+                if page is not None:
+                    browser_manager.mark_page_browser_disconnected(page)
+                self.logger.error("Render timed out for '%s' after %ss", template_name, timeout_sec)
+                raise RenderError(
+                    message=f"Render timed out for '{template_name}' after {timeout_sec}s"
+                ) from e
+            # 部分超时异常没有文案，改用类型名以免日志为空
+            detail = str(e) or type(e).__name__
+            self.logger.error("Screenshot generation failed: %s", detail)
             raise RenderError(
-                message=f"Failed to generate screenshot: {e}",
+                message=f"Failed to generate screenshot: {detail}",
             ) from e
         finally:
             if page is not None:
                 try:
                     if font_requests is not None:
-                        await font_requests.abort_pending()
+                        await self._abort_font_requests(font_requests, template_name)
                 finally:
                     await browser_manager.release_page(page)
+
+    async def _abort_font_requests(self, font_requests: _FontRequests, template_name: str) -> None:
+        """限时中止未完成的字体请求；超时或报错只记录日志，不影响渲染结果与页面释放。"""
+        try:
+            await asyncio.wait_for(font_requests.abort_pending(), timeout=_FONT_CLEANUP_TIMEOUT)
+        except Exception as e:
+            self.logger.warning(
+                "Failed to clean up font requests for '%s' within %ss: %s",
+                template_name,
+                _FONT_CLEANUP_TIMEOUT,
+                safe_exception_for_log(e),
+            )
 
     async def _fit_viewport_to_content(
         self, page: Any, viewport: ViewportConfig, template_name: str

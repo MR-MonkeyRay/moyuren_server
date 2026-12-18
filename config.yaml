@@ -94,6 +94,7 @@ templates:
     device_scale_factor: 3     # 渲染像素缩放倍率（越高越清晰，文件体积相应增大）
     jpeg_quality: 100          # 主图与缩略 JPEG 编码质量（1–100）
     # max_concurrent_renders: 2  # 单次生成多套模板时的最大并发渲染页数（1–8）
+    # generation_failure_cooldown_sec: 60  # 按需生成失败后的单模板冷却秒数（0–3600，0 表示禁用）
     # output_formats: ["jpeg"]   # 输出格式列表（必含 jpeg，可追加 webp）
     # output_widths: []          # 额外生成的缩略图绝对像素宽度（仅生成小于原图的尺寸，如 [800, 1200]）
     # webp_quality: 85           # WebP 编码质量（1–100）
@@ -119,6 +120,7 @@ templates:
     remote_resource_cache_ttl_sec: 604800  # 远程字体等静态资源磁盘缓存有效期（默认 7 天）
     remote_resource_timeout_sec: 5.0       # 单个远程资源下载超时秒数
     page_load_timeout_sec: 10.0            # 页面 DOM 加载与最终截图各自的超时秒数
+    render_timeout_sec: 60.0               # 单次渲染从创建页面到 JPEG 编码完成的总预算（秒），应大于各分项超时
     font_ready_timeout_sec: 2.0            # 等待页面字体就绪的最长秒数（超时直接截图不卡死）
     remote_resource_max_size_kb: 5120      # 单个远程资源大小上限（KB）
     remote_resource_max_redirects: 5       # 远程资源最大重定向跳数（逐跳校验下方域名白名单；0 禁止重定向）

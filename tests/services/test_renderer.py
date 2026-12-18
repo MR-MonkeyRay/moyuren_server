@@ -16,6 +16,7 @@ import httpx
 import pytest
 from freezegun import freeze_time
 from markupsafe import Markup
+from playwright.async_api import Browser
 
 from app.core.config import (
     TemplateItemConfig,
@@ -24,7 +25,8 @@ from app.core.config import (
     ViewportConfig,
 )
 from app.core.errors import RenderError
-from app.services.renderer import ImageRenderer, format_datetime, nl2br
+from app.services.browser import BrowserManager
+from app.services.renderer import ImageRenderer, _PNG_MAGIC, format_datetime, nl2br
 
 
 def _resource_cache_key(url: str) -> str:
@@ -424,6 +426,147 @@ class TestImageRenderer:
                 filename = await renderer.render(template_data, template_name="test")
 
         assert filename is not None
+
+    @pytest.fixture
+    def page_manager(
+        self, monkeypatch: pytest.MonkeyPatch, mock_browser_page: AsyncMock
+    ) -> BrowserManager:
+        """保留真实的浏览器管理和页面计数逻辑，只替换 Playwright 对象。"""
+        manager = BrowserManager()
+        browser = MagicMock(spec=Browser)
+        browser.is_connected.return_value = True
+        browser.new_page.return_value = mock_browser_page
+        mock_browser_page.context.browser = browser
+        mock_browser_page.evaluate.side_effect = ["ready", 600]
+        manager._browser = browser
+        monkeypatch.setattr("app.services.renderer.browser_manager", manager)
+        return manager
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("stage", ["create", "route", "encode"])
+    async def test_render_budget_covers_page_creation_through_encoding(
+        self,
+        renderer: ImageRenderer,
+        page_manager: BrowserManager,
+        mock_browser_page: AsyncMock,
+        monkeypatch: pytest.MonkeyPatch,
+        stage: str,
+    ) -> None:
+        """建页、预览安装路由或 JPEG 编码卡死时，都应使本次使用的浏览器失效。"""
+        monkeypatch.setattr(renderer.render_config, "render_timeout_sec", 0.03)
+        page = mock_browser_page
+
+        async def hang(*args: object, **kwargs: object) -> None:
+            await asyncio.Event().wait()
+
+        if stage == "create":
+            page.context.browser.new_page.side_effect = hang
+        elif stage == "route":
+            page.route.side_effect = hang
+        else:
+            page.screenshot.return_value = _PNG_MAGIC
+            monkeypatch.setattr("app.services.renderer.asyncio.to_thread", hang)
+
+        async with asyncio.timeout(1):
+            with pytest.raises(RenderError, match="Render timed out for 'test' after 0.03s"):
+                if stage == "route":
+                    await renderer.render_bytes({})
+                else:
+                    await renderer.render({})
+
+        assert not page_manager.is_ready
+        assert page_manager._active_pages == 0
+        if stage == "create":
+            page.close.assert_not_awaited()
+        else:
+            page.close.assert_awaited_once()
+        if stage == "encode":
+            page.screenshot.assert_awaited_once()
+        assert not list(renderer.images_dir.iterdir())
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("stage", ["create", "route"])
+    async def test_cancelled_render_preserves_browser(
+        self, renderer: ImageRenderer, page_manager: BrowserManager,
+        mock_browser_page: AsyncMock, stage: str,
+    ) -> None:
+        """外部取消须原样传播，不应触发超时恢复。"""
+        started = asyncio.Event()
+
+        async def hang(*args: object, **kwargs: object) -> None:
+            started.set()
+            await asyncio.Event().wait()
+
+        page = mock_browser_page
+        if stage == "create":
+            page.context.browser.new_page.side_effect = hang
+        else:
+            page.route.side_effect = hang
+        async with asyncio.timeout(1):
+            task = asyncio.create_task(renderer.render_bytes({}))
+            await started.wait()
+            task.cancel("shutdown")
+            with pytest.raises(asyncio.CancelledError, match="shutdown"):
+                await task
+
+        assert page_manager.is_ready
+        assert page_manager._active_pages == 0
+        assert page.close.await_count == (0 if stage == "create" else 1)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("error", [RuntimeError("screenshot failed"), TimeoutError("step timeout")])
+    async def test_render_error_does_not_disconnect_browser(
+        self, renderer: ImageRenderer, page_manager: BrowserManager,
+        mock_browser_page: AsyncMock, error: Exception,
+    ) -> None:
+        """普通错误和分项超时不应被当作总预算耗尽。"""
+        mock_browser_page.screenshot.side_effect = error
+        with pytest.raises(RenderError, match=str(error)):
+            await renderer.render({})
+
+        assert page_manager.is_ready
+        assert page_manager._active_pages == 0
+        mock_browser_page.close.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_hung_font_cleanup_after_readiness_timeout_still_renders(
+        self, renderer: ImageRenderer, page_manager: BrowserManager,
+        mock_browser_page: AsyncMock, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """字体未就绪且清理卡死时按时继续截图，不耗尽渲染总预算。"""
+        monkeypatch.setattr("app.services.renderer._FONT_CLEANUP_TIMEOUT", 0.02)
+        mock_browser_page.evaluate.side_effect = None
+        mock_browser_page.evaluate.return_value = 600
+        with (
+            patch.object(renderer, "_wait_for_render_ready", AsyncMock(return_value=False)),
+            patch("app.services.renderer._FontRequests.abort_pending") as abort,
+        ):
+            abort.side_effect = asyncio.Event().wait
+            async with asyncio.timeout(1):
+                assert await renderer.render({})
+
+        assert abort.await_count == 2
+        assert page_manager.is_ready
+        assert page_manager._active_pages == 0
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("hang", [True, False])
+    async def test_font_cleanup_always_releases_page(
+        self, renderer: ImageRenderer, page_manager: BrowserManager,
+        mock_browser_page: AsyncMock, monkeypatch: pytest.MonkeyPatch, hang: bool,
+    ) -> None:
+        """清理字体请求卡死或报错时仍释放页面，保留原始渲染错误。"""
+        monkeypatch.setattr("app.services.renderer._FONT_CLEANUP_TIMEOUT", 0.02)
+        mock_browser_page.screenshot.side_effect = RuntimeError("capture failed")
+        with patch("app.services.renderer._FontRequests.abort_pending") as abort:
+            abort.side_effect = asyncio.Event().wait if hang else RuntimeError("cleanup failed")
+            async with asyncio.timeout(1):
+                with pytest.raises(RenderError, match="capture failed"):
+                    await renderer.render({})
+
+        abort.assert_awaited_once()
+        mock_browser_page.close.assert_awaited_once()
+        assert page_manager._active_pages == 0
 
     @pytest.mark.asyncio
     async def test_wait_for_render_ready_timeout_continues(

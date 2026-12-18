@@ -154,7 +154,7 @@ curl -X POST http://127.0.0.1:8000/api/v1/ops/templates/preview \
 #### HTTP 缓存与条件请求
 - `/api/v1/moyuren` 当天响应头为 `public, max-age=300, must-revalidate`，历史日期为 `public, max-age=31536000, immutable`；`/api/v1/feed.xml` 与 `/api/v1/templates` 为 `public, max-age=300, must-revalidate`。
 - `/api/v1/moyuren`（当天与历史日期）与 `/api/v1/feed.xml` 均返回 `ETag` 与 `Last-Modified` 并支持 `304 Not Modified`；其中 `/api/v1/moyuren` 的 `encode=image` / `url` 请求在 `ETag` 中编码了图片格式与实际输出宽度，仅响应 `If-None-Match`（忽略单独携带的 `If-Modified-Since`，防止不同规格变体串用缓存）。
-- 当天按需生成等待跨进程锁超过 5 秒或等待共享任务超过 90 秒、以及并发预览等待超过 `ops.preview_wait_timeout_sec`（默认 2 秒）时，返回 `503 GENERATION_5002` 并附带 `Retry-After` 响应头。
+- 当天按需生成等待跨进程锁超过 5 秒、等待共享任务超过 90 秒、命中最近一次生成失败的冷却期（`templates.config.generation_failure_cooldown_sec`，默认 60 秒），或并发预览等待超过 `ops.preview_wait_timeout_sec`（默认 2 秒）时，返回 `503 GENERATION_5002` 并附带 `Retry-After` 响应头。
 
 #### 就绪探针 `GET /readyz`
 检查 `config`、`cache_dir`、`startup`（后台预热状态）、`today_data` 与 `browser` 五项：启动未完成或配置/目录异常时返回 `503 not_ready`；启动任务结束后即使预热失败或浏览器尚未拉起也返回 `200 degraded`（避免外部数据源波动导致容器被编排器摘除，后续请求仍可按需生成自愈）；全部就绪返回 `200 ready`。
@@ -189,7 +189,7 @@ curl -X POST http://127.0.0.1:8000/api/v1/ops/templates/preview \
 | `500` | `GENERATION_5001` | 图片生成或模板预览渲染失败 |
 | `500` | `OPS_8001` | 缓存清理执行异常 |
 | `500` | `INTERNAL_9001` | 未捕获的服务端内部异常 |
-| `503` | `GENERATION_5002` | 生成锁或预览锁繁忙（`Retry-After`：查询接口 5s、手动生成 10s、模板预览 2s） |
+| `503` | `GENERATION_5002` | 生成锁/预览锁繁忙，或按需生成处于失败冷却期（`Retry-After`：锁繁忙时查询接口 5s、手动生成 10s、模板预览 2s；失败冷却时为剩余冷却秒数向上取整且至少 1s） |
 
 </details>
 
@@ -278,6 +278,7 @@ uvicorn app.main:app
 | --- | --- | --- |
 | `device_scale_factor` / `jpeg_quality` | `3` / `100` | 渲染像素缩放倍数与 JPEG 质量（`1`–`100`），可被单个模板的 HTML meta 覆盖 |
 | `max_concurrent_renders` | `2` | 多模板生成时的最大并发渲染页面数（`1`–`8`） |
+| `generation_failure_cooldown_sec` | `60` | 按需生成失败后的单模板冷却秒数（`0`–`3600`，`0` 表示禁用；定时、启动与 ops 手动触发不受限） |
 | `output_formats` / `output_widths` / `webp_quality` | `["jpeg"]` / `[]` / `85` | 图片输出格式（必含 `jpeg`，可选 `webp`）、额外缩略宽度（绝对像素，仅生成小于原图的尺寸）及 WebP 质量 |
 | `local_fonts_dir` / `remote_font_fallback` / `use_china_cdn` | `"templates/fonts"` / `true` / `true` | 本地 WOFF2 字体目录、缺字时是否回退加载 Google Fonts，以及是否优先使用大陆字体镜像 |
 | `work_end_time` | `"18:00"` | 下班倒计时目标时刻（`HH:MM`，按生成当时的业务时间快照计算） |
@@ -285,6 +286,7 @@ uvicorn app.main:app
 | `themes.{enabled,festival_themes,season_themes}` | `true` / 春节·中秋·国庆映射 / `true` | 主题匹配优先级：法定休假区间 → 当日农/公历节日 → 除夕至元宵春节期 → 当前节气季节 → `default` |
 | `remote_resource_cache_enabled` / `remote_resource_cache_ttl_sec` | `true` / `604800` | 远程渲染资源（如回退字体）磁盘缓存开关及有效期（秒） |
 | `remote_resource_timeout_sec` / `page_load_timeout_sec` / `font_ready_timeout_sec` | `5.0` / `10.0` / `2.0` | 远程资源下载、页面加载与截图、字体就绪等待各自的超时上限（`(0, 60]` 秒） |
+| `render_timeout_sec` | `60.0` | 每个模板从创建页面到 JPEG 编码完成的总预算（`(0, 300]` 秒），正式生成和预览均适用。应大于各分项超时，并为重试留出余量；超时后的页面清理另计。 |
 | `remote_resource_max_size_kb` / `remote_resource_max_redirects` | `5120` / `5` | 单个远程资源体积上限（`1`–`51200` KB）与最大重定向跳数（`0`–`20`，逐跳校验域名白名单） |
 | `allowed_resource_hosts` | Google Fonts 四域名 | 允许加载远程 HTTP(S) 资源的裸域名白名单（自动放行其子域名；`[]` 禁用一切远程 HTTP(S) 资源，`data:`/`blob:` 不受限） |
 | `text_limits.{news_item,news_items,fun_content,kfc_text,daily_english_definition,daily_english_translation,holiday_name}` | `120` / `15` / `300` / `300` / `200` / `200` / `20` | 外部文本截断字符上限（含末尾 `…`）与新闻最大条数，渲染与每日落盘 JSON 共用 |
