@@ -10,6 +10,6 @@ httpx[socks]>=0.29.0,<1
 pydantic>=2.14.4,<3
 pydantic-settings>=2.16.4,<3
 prometheus_client>=0.26.0,<1
-tyme4py>=1.5.1,<2
+tyme4py>=1.5.2,<2
 exchange-calendars>=4.13.4,<5
 py7zr>=1.1.4,<2
