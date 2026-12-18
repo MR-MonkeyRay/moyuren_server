@@ -3,7 +3,7 @@
 import asyncio
 import logging
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, cast
 
@@ -22,6 +22,7 @@ from app.core.services import AppServices
 from app.models.schemas import DailyDataFile, ImageVariant
 from app.services.cache import CacheCleaner
 from app.services.calendar import get_display_timezone, now_business
+from app.services.compute_helpers import close_a_shares_on_holidays
 from app.services.daily_cache import DailyCache
 from app.services.variants import generate_variants
 
@@ -708,7 +709,11 @@ def build_daily_data_payload(
         "fun_content": fun_content,
         "kfc_content": kfc_content,
         "kfc_content_full": template_data.get("kfc_content"),
-        "stock_indices": raw_data.get("stock_indices"),
+        "stock_indices": close_a_shares_on_holidays(
+            raw_data.get("stock_indices"),
+            raw_data.get("holidays"),
+            datetime.fromtimestamp(updated_at / 1000, tz=timezone.utc),
+        ),
         "gold_price": raw_data.get("gold_price"),
         "daily_english": template_data.get("daily_english"),
         "is_stale": bool(freshness.get("is_stale", False)),

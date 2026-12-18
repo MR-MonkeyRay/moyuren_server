@@ -4,12 +4,16 @@ import calendar
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from app.core.config import PaydayConfig
 from app.services.gold_price import (
     parse_optional_finite_float,
     parse_positive_finite_price,
 )
+
+
+_A_SHARE_TIMEZONE = ZoneInfo("Asia/Shanghai")
 
 
 def _extract_news_date(raw_data: dict[str, Any]) -> date | None:
@@ -62,9 +66,64 @@ def truncate_text(value: str, limit: int) -> str:
     return f"{value[: limit - 1]}…"
 
 
-def compute_stock_indices_payload(raw_data: dict[str, Any]) -> dict[str, Any]:
-    """计算模板所需的股票指数数据字典。"""
+def _is_statutory_day_off(holidays: Any, day: date) -> bool:
+    """判断日期是否落在法定休假区间内（忽略补班条目与格式无效的条目）。"""
+    if not isinstance(holidays, list):
+        return False
+    for item in holidays:
+        if not isinstance(item, dict) or item.get("is_off_day", True) is False:
+            continue
+        start = item.get("start_date")
+        end = item.get("end_date") or start
+        if not isinstance(start, str) or not isinstance(end, str):
+            continue
+        try:
+            if date.fromisoformat(start) <= day <= date.fromisoformat(end):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def close_a_shares_on_holidays(stock_indices: Any, holidays: Any, now: datetime) -> Any:
+    """在法定休假日将 A 股标记为休市，补足上交所日历尚未覆盖的年份。
+
+    A 股在法定休假日必然休市，因此该修正只会把“开市”改为“休市”，日历已覆盖时不改变结果。
+
+    Args:
+        stock_indices: 行情服务返回的原始字典；非字典时原样返回。
+        holidays: 节假日服务返回的假期列表。
+        now: 本次生成的时间快照，按上海时区换算 A 股当地日期。
+
+    Returns:
+        修正后的行情副本；无需修正时原样返回。
+    """
+    local_day = now.astimezone(_A_SHARE_TIMEZONE).date() if now.tzinfo else now.date()
+    if not isinstance(stock_indices, dict) or not _is_statutory_day_off(holidays, local_day):
+        return stock_indices
+
+    adjusted = dict(stock_indices)
+    trading_day = adjusted.get("trading_day")
+    if isinstance(trading_day, dict) and "A" in trading_day:
+        adjusted["trading_day"] = {**trading_day, "A": False}
+    items = adjusted.get("items")
+    if isinstance(items, list):
+        adjusted["items"] = [
+            {**item, "is_trading_day": False}
+            if isinstance(item, dict) and item.get("market") == "A"
+            else item
+            for item in items
+        ]
+    return adjusted
+
+
+def compute_stock_indices_payload(
+    raw_data: dict[str, Any], now: datetime | None = None
+) -> dict[str, Any]:
+    """计算模板所需的股票指数数据字典；传入 now 时按法定假期修正 A 股休市状态。"""
     data = raw_data.get("stock_indices")
+    if now is not None:
+        data = close_a_shares_on_holidays(data, raw_data.get("holidays"), now)
     if not isinstance(data, dict):
         return {
             "indices": [],

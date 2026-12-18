@@ -231,7 +231,7 @@ class DomainDataAggregator:
 
         # 计算各模块数据
         news_list = self._compute_news_list(raw_data)
-        stock_indices = self._compute_stock_indices(raw_data)
+        stock_indices = self._compute_stock_indices(raw_data, now)
         holidays = self._compute_holidays(now, raw_data)
         history = self._compute_history(raw_data)
         gold_price = self._compute_gold_price(raw_data)
@@ -270,9 +270,11 @@ class DomainDataAggregator:
             "github_url": __github_url__,
         }
 
-    def _compute_stock_indices(self, raw_data: dict[str, Any]) -> dict[str, Any] | None:
+    def _compute_stock_indices(
+        self, raw_data: dict[str, Any], now: datetime | None = None
+    ) -> dict[str, Any] | None:
         """计算模板所需的股票指数数据。"""
-        return compute_stock_indices_payload(raw_data)
+        return compute_stock_indices_payload(raw_data, now)
 
     def _compute_gold_price(self, raw_data: dict[str, Any]) -> dict[str, Any] | None:
         """计算模板所需的金价数据。"""

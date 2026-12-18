@@ -81,6 +81,39 @@ class TestGoldPriceServiceParseResponse:
         }
         assert service._parse_response(data) is None
 
+    @pytest.mark.parametrize(
+        ("overrides", "accepted"),
+        [
+            # 主源 2026-12-18 的真实响应
+            ({}, True),
+            # 今日价略低于尚未刷新的最低价，属正常误差
+            ({"today_price": "790.5"}, True),
+            # 缺少高低价时仅校验买卖价偏差
+            ({"high_price": None, "low_price": None}, True),
+            # 公共实例 2026-12-18 返回的错乱数据
+            ({"today_price": "191.8", "sell_price": "279.9", "high_price": "193.3", "low_price": "195.6"}, False),
+            ({"today_price": "191.8", "sell_price": "279.9", "high_price": None, "low_price": None}, False),
+            ({"high_price": "791.8", "low_price": "801.68"}, False),
+            ({"high_price": "700", "low_price": "690"}, False),
+            ({"high_price": "900", "low_price": "880"}, False),
+        ],
+    )
+    def test_parse_rejects_inconsistent_quotes(
+        self, overrides: dict[str, str | None], accepted: bool
+    ) -> None:
+        """买卖价偏差过大、高低价倒挂或今日价明显越出当日区间时拒绝该响应。"""
+        metal: dict[str, str | None] = {
+            "name": "今日金价",
+            "today_price": "792.36",
+            "sell_price": "789.36",
+            "high_price": "801.68",
+            "low_price": "791.8",
+            "unit": "元/克",
+            **overrides,
+        }
+        result = self._make_service()._parse_response({"data": {"metals": [metal]}})
+        assert (result is not None) is accepted
+
     def test_parse_preserves_optional_change_fields(self) -> None:
         """上游若同时提供真实日涨跌幅或昨收价时一并解析保留。"""
         service = self._make_service()
@@ -575,6 +608,20 @@ class TestCachedGoldPriceService:
         )
         assert service.is_cache_valid() is False
         assert service.load_cache() is None
+
+    def test_implausible_cache_entry_is_rejected(self, cache_dir: Path) -> None:
+        """旧版本写入的错乱金价不再作为当日缓存或降级数据使用。"""
+        service = CachedGoldPriceService(
+            config=GoldPriceSource(url="https://example.com/gold", timeout_sec=5),
+            logger=logging.getLogger("test"),
+            cache_dir=cache_dir,
+        )
+        service.save_cache({"today_price": "191.8", "sell_price": "279.9", "unit": "元/克"})
+        assert service.load_cache() is None
+        assert service.is_cache_valid() is False
+
+        service.save_cache({"today_price": "792.36", "sell_price": "789.36", "unit": "元/克"})
+        assert service.is_cache_valid() is True
 
     @respx.mock
     async def test_fetch_fresh_delegates_to_service(self, cache_dir: Path) -> None:

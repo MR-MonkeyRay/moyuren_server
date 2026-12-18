@@ -295,7 +295,7 @@ uvicorn app.main:app
 - `fun_content`：`endpoints` 非空列表，每项含 `name`（小写标识符）、`url`、`data_path`（点分取值路径）、`display_title`。
 - `crazy_thursday` / `gold_price`：`url`（必填接口地址）。
 - `holiday`：无需额外字段，自动拉取并缓存去年、当年与次年法定节假日安排。
-- `stock_index`：`quote_url`、`secids`（含 `secid` 如 `"1.000001"`、`name`、`market`，`code` 由 `secid` 自动提取且不可重复）、`market_timezones`（市场到时区映射）、`cache_ttl_sec`（内存缓存秒数，默认 `60`）。
+- `stock_index`：`quote_url`、`fallback_quote_url`（主源失败时改用的腾讯行情接口，默认 `https://qt.gtimg.cn/q=`，留空禁用）、`secids`（含 `secid` 如 `"1.000001"`、`name`、`market` 及可选 `fallback_symbol`，`code` 由 `secid` 自动提取且不可重复；沪深指数、恒生与道琼斯自动对应备用源代码，其他境外指数需以 `fallback_symbol` 指定）、`market_timezones`（市场到时区映射）、`cache_ttl_sec`（内存缓存秒数，默认 `60`）。
 - `daily_english`：`word_api_url`、`difficulty_range`（默认 `[3, 5]` 柯林斯星级）、`max_retries`（默认 `10`）、`api_failure_threshold`（默认 `3`，连续失败后直接从本地词典选词）及 `backend`（`type="sqlite"`、`db_path` 相对 `cache_dir` 拼接、`download_url`、可选 `checksum_sha256`）。
 
 #### 4. 缓存目录结构与清理范围
@@ -305,7 +305,7 @@ cache/
 ├── data/               # YYYY-MM-DD.json 每日汇总数据（随 retain_days 自动清理）
 ├── images/             # 各模板原始 JPEG 与缩略/WebP 变体（随 retain_days 与单日配额自动清理）
 ├── render_resources/   # 远程字体等渲染资源缓存（超 TTL 自动刷新，随 retain_days 自动清理）
-├── daily/              # 新闻、趣味、KFC、金价、英语、节假日日级缓存（常驻复用，不随清理删除）
+├── daily/              # 新闻、趣味、KFC、金价、英语、节假日日级缓存与最近一次成功的股指行情（常驻复用，不随清理删除）
 ├── holidays/           # YYYY.json 法定节假日原始年度数据（常驻复用）
 ├── ecdict/             # ECDICT SQLite 词典数据库及初始化锁（常驻复用）
 ├── notify_state.json   # Webhook 每日去重记录与 .notify_state.lock（常驻复用）

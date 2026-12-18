@@ -527,6 +527,46 @@ class TestStockIndexSource:
         ]
         assert config.cache_ttl_sec == 60
 
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [
+            (None, None),
+            ("  ", None),
+            (" https://quotes.example.com/q= ", "https://quotes.example.com/q="),
+        ],
+    )
+    def test_fallback_quote_url_normalization(
+        self, value: str | None, expected: str | None
+    ) -> None:
+        """空值禁用备用行情源，其余去除首尾空白。"""
+        config = StockIndexSource(
+            quote_url="https://api.example.com/quote",
+            fallback_quote_url=value,
+            secids=[{"secid": "1.000001", "name": "上证指数", "market": "A"}],
+            market_timezones={"A": "Asia/Shanghai"},
+        )
+        assert config.fallback_quote_url == expected
+
+    @pytest.mark.parametrize(
+        "overrides",
+        [
+            {"fallback_quote_url": "qt.gtimg.cn/q="},
+            {"secids": [{"secid": "100.HSI", "name": "恒生指数", "market": "A", "fallback_symbol": "HSI"}]},
+            {"secids": [{"secid": "100.HSI", "name": "恒生指数", "market": "A", "fallback_symbol": "hkHSI,sh1"}]},
+        ],
+    )
+    def test_rejects_invalid_fallback_settings(self, overrides: dict[str, object]) -> None:
+        """备用行情地址与代码格式无效时拒绝加载。"""
+        with pytest.raises(ValidationError):
+            StockIndexSource.model_validate(
+                {
+                    "quote_url": "https://api.example.com/quote",
+                    "secids": [{"secid": "1.000001", "name": "上证指数", "market": "A"}],
+                    "market_timezones": {"A": "Asia/Shanghai"},
+                    **overrides,
+                }
+            )
+
     def test_object_items_preserve_configured_order_and_names(self) -> None:
         """验证对象条目会规范化代码，同时保留顺序和名称。"""
         config = StockIndexSource(
